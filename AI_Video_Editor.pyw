@@ -16,7 +16,7 @@ import os, sys, re, json, zlib, base64, shutil, hashlib, threading, subprocess, 
 import zipfile, urllib.request, time, ssl, stat, hmac
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog, colorchooser
-import math, random, datetime
+import math, random, datetime, collections
 
 _ENGINE_B64 = """
 eNrsvf1zI8l1IPg7/4pS9XlYNQRAgGz2zmAGrWB3s6e5ZpM8kt2jMRrGFIACUUMAha4qEORQuLBs
@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.4.4"
+APP_VERSION = "3.4.6"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -1044,6 +1044,29 @@ def parse_volume_pct(s):
 
 # ───────────────────────── extra helpers (v2) ─────────────────────────
 CACHE_DIRS = ("_temp", "_downloads", "_thumbs", "_removed", "__pycache__")
+
+
+def debug_cache_files():
+    """Protita tab er debug file (screenshot / debug log) — Cache hishebe gonaa hoy, Clear cache e muchhe jay."""
+    out = []
+    try:
+        d = FLOW_BASE                                         # Tab 4: debug_*.png
+        if os.path.isdir(d):
+            out += [os.path.join(d, f) for f in os.listdir(d) if f.startswith("debug_") and f.lower().endswith(".png")]
+    except Exception:
+        pass
+    try:
+        d = VOICE_DEBUG                                       # Voice/Tab 2: debug screenshots
+        if os.path.isdir(d):
+            out += [os.path.join(d, f) for f in os.listdir(d)]
+    except Exception:
+        pass
+    try:
+        for f in ("leak_debug.txt", "tab3_error.log", "tab4_error.log"):
+            out.append(os.path.join(WORKSPACE, f))
+    except Exception:
+        pass
+    return [f for f in out if os.path.isfile(f)]
 LETTERS = "abcdefghijklmnopqrstuvwxyz"
 FF_EXE = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
 FF_BIN = os.path.join(FF_DIR, "bin")
@@ -21748,6 +21771,12 @@ class Tab2Editor(tk.Frame):
 
     def _exp_say(self, msg):
         try:
+            _rc = getattr(self.app, "rc", None)
+            if _rc is not None:                                      # remote log hook (Tab 2 export status)
+                _rc.push_log(2, str(msg))
+        except Exception:
+            pass
+        try:
             self.after(0, lambda m=str(msg): (self.app.note("Export: " + m),
                                               self._exp_dlg_update(None, m[:1].upper() + m[1:])))
         except Exception:
@@ -27257,6 +27286,10 @@ class Tab3Anim(tk.Frame):
             pass
         if not items:
             return
+        _rc = getattr(self.app, "rc", None)
+        if _rc is not None:                                          # remote log hook (Tab 3)
+            for _ts, _m, _lv in items:
+                _rc.push_log(3, _m, _lv, _ts)
         t = self.log_txt
         at_end = t.yview()[1] >= 0.98
         t.configure(state="normal")
@@ -29085,6 +29118,12 @@ class Tab4Flow(tk.Frame):
         self._logq = queue.Queue()
         self._thr = None
         self._tls = threading.local()                  # prottek Chrome thread er nijoshho session/step
+        self._rc_shot_req = None                       # (purono single slot — ekhon use hoy na)
+        self._rc_shot_lock = threading.Lock()
+# ===== REMOTE v2 P2 BEGIN =====
+        self._rc_shot_reqs = {}                        # phone remote: tid -> browser screenshot request (prottek thread nijer ta service kore)
+        self._rc_open = {}                             # tid -> Chrome khola ache ki na (shudhu UI thread porbe, thread gulo likhbe)
+# ===== REMOTE v2 P2 END =====
         self._fl_lock = threading.RLock()
         self._stop_ev = threading.Event()                    # FORCE stop: sathe sathe thamo + Chrome close
         self._soft_ev = threading.Event()                    # STOP: notun submit bondho, submit howa gulo shesh hole Chrome close
@@ -29151,6 +29190,11 @@ class Tab4Flow(tk.Frame):
     @_sess.setter
     def _sess(self, v):
         self._tls.sess = v
+# ===== REMOTE v2 P2 BEGIN =====
+        tid = getattr(self._tls, "tid", None)
+        if tid is not None:
+            self._rc_open[tid] = v is not None         # phone remote: browsers list er jonno
+# ===== REMOTE v2 P2 END =====
 
     @property
     def _cur_step(self):
@@ -29858,9 +29902,26 @@ class Tab4Flow(tk.Frame):
         self.sc_sf.after(50, lambda: self.sc_sf.cv.yview_moveto(0.0))
 
     def _delete_script(self, box):
-        if box["txt"].get("1.0", "end-1c").strip():
-            if not messagebox.askyesno("Delete", f"'{box['name'].get()}' delete korbo?", parent=self.app):
+        fol = None
+        try:
+            fol = os.path.abspath(self._box_folder(box))
+            root = os.path.abspath(self._out_root())
+            if (os.path.dirname(fol) != root or fol == root or not os.path.isdir(fol)
+                    or any(os.path.abspath(self._box_folder(b)) == fol for b in self.scripts if b is not box)):
+                fol = None                  # safe na (onno box ei folder use kore / root / nei) -> folder mujbo na
+        except Exception:
+            fol = None
+        msg = f"'{box['name'].get()}' delete korbo?"
+        if fol:
+            msg += f"\n\nEi box er video folder o PERMANENT delete hobe:\n{fol}"
+        if box["txt"].get("1.0", "end-1c").strip() or fol:
+            if not messagebox.askyesno("Delete", msg, parent=self.app):
                 return
+        if fol:
+            try:
+                shutil.rmtree(fol)
+            except Exception as ex:
+                messagebox.showwarning("Delete", f"Video folder delete kora gelo na:\n{fol}\n\n{ex}", parent=self.app)
         self.scripts.remove(box)
         box["frame"].destroy()
         self._sc_repack()
@@ -30203,11 +30264,39 @@ class Tab4Flow(tk.Frame):
         return ""
 
     # ───── main worker: N ta Chrome thread ekshathe, shared job list theke ─────
+# ===== REMOTE v2 P2 BEGIN =====
+    def _rc_service_shot(self):
+        """Phone remote: Playwright sync API shudhu je thread e toiri sei thread e chole, tai prottek thread
+        nijer _sleep() loop (0.25s) theke SHUDHU nijer tid er request service kore."""
+        tid = getattr(self._tls, "tid", None)
+        if tid is None or threading.current_thread() is threading.main_thread():
+            return
+        with self._rc_shot_lock:
+            req = self._rc_shot_reqs.get(tid)
+            if req is None:
+                return
+            self._rc_shot_reqs.pop(tid, None)
+            if req.get("done"):
+                return
+            req["done"] = True
+        sess = self._sess
+        if not sess:
+            req["cb"](False, None, f"Thread {tid}: Chrome ekhon khola nei")
+            return
+        try:
+            data = sess["page"].screenshot(type="jpeg", quality=int(req.get("quality", 65)), timeout=8000)
+            req["cb"](True, data, "")
+        except Exception as e:
+            req["cb"](False, None, f"Thread {tid}: browser screenshot hoy ni: " + str(e)[:100])
+
+# ===== REMOTE v2 P2 END =====
     def _sleep(self, sec):
         end = time.time() + sec
         while time.time() < end:
             if self._stop_ev.is_set():
                 raise FlowStop()
+            if self._rc_shot_reqs:                                   # phone remote screenshot request (per-thread)
+                self._rc_service_shot()
             time.sleep(0.25)
 
     def _worker(self, jobs, profs, nthr=1):
@@ -30306,6 +30395,9 @@ class Tab4Flow(tk.Frame):
         """Ekta Chrome thread: free profile niye -> video claim -> submit -> download -> Chrome close -> porer profile."""
         self._tls.tid = tid
         self._tls.tag = f"T{tid}" if nthr > 1 else ""
+# ===== REMOTE v2 P2 BEGIN =====
+        self._rc_open[tid] = False                     # phone remote: ei thread ke browsers list e dhoro
+# ===== REMOTE v2 P2 END =====
         lock = shared["lock"]
         try:
             self._sleep((tid - 1) * 4)                    # Chrome gulo ekshathe na khule ektu gap diye
@@ -30345,6 +30437,20 @@ class Tab4Flow(tk.Frame):
             self._log(f"Error (thread {tid}): {(str(e).splitlines() or [type(e).__name__])[0][:260]}", "err")
         finally:
             self._close_session()
+# ===== REMOTE v2 P2 BEGIN =====
+            self._rc_open.pop(tid, None)               # phone remote: thread shesh
+            with self._rc_shot_lock:
+                _r = self._rc_shot_reqs.pop(tid, None)
+                if _r is not None and not _r.get("done"):
+                    _r["done"] = True
+                else:
+                    _r = None
+            if _r is not None:
+                try:
+                    _r["cb"](False, None, f"Thread {tid} shesh hoye geche")
+                except Exception:
+                    pass
+# ===== REMOTE v2 P2 END =====
             with lock:
                 shared["alive"] = max(0, shared["alive"] - 1)
 
@@ -30484,6 +30590,8 @@ class Tab4Flow(tk.Frame):
         off = (int(getattr(self._tls, "tid", 1)) - 1) * 28
         args = [f"--window-position={off},{off}",
                 "--window-size=1366,900", "--lang=en-US", "--accept-lang=en-US",
+                "--disable-blink-features=AutomationControlled",
+                "--test-type",                 # 'unsupported command-line flag' yellow bar hide (bar ashle page niche sore jay -> click sidebar e pore)
                 "--disable-features=Translate,TranslateUI,TranslateRankerEnforcement",
                 "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
                 "--disable-renderer-backgrounding"] + ANIM_GPU_ARGS
@@ -30784,7 +30892,14 @@ class Tab4Flow(tk.Frame):
             tmp = j["dest"] + ".part"
             with open(tmp, "wb") as f:
                 f.write(data)
+            if self._dup_of_other(tmp, j):
+                try:
+                    os.remove(tmp)
+                except Exception:
+                    pass
+                return False
             os.replace(tmp, j["dest"])
+            j["saved_ok"] = True
             self._log("  [dl] fallback save hoyeche \u2713", "ok")
             return True
         except Exception as ex:
@@ -30831,8 +30946,31 @@ class Tab4Flow(tk.Frame):
             a = a2
         return a
 
+    def _dup_of_other(self, path, j):
+        """Notun download howa file er content age onno tile er save kora file er shathe hubohu same hole -> onno job er video (vul tile) — True."""
+        import hashlib
+        try:
+            h = hashlib.sha256()
+            with open(path, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            hx = h.hexdigest()
+        except Exception:
+            return False
+        reg = getattr(self, "_dl_hashes", None)
+        if reg is None:
+            reg = self._dl_hashes = {}
+        other = reg.get(hx)
+        if other and other != j["dest"] and os.path.isfile(other):
+            self._log(f"  \u26a0 [{j['box']}] {j['n']} \u2014 download howa video ta age save kora onno video ({os.path.basename(other)}) er hubohu same \u2014 vul tile, discard korchi", "warn")
+            return True
+        reg[hx] = j["dest"]
+        return False
+
     def _try_download(self, page, e, st):
         j = e["j"]
+        if j.get("saved_ok") and os.path.isfile(j["dest"]) and os.path.getsize(j["dest"]) > 10000:
+            return "ok"                                       # ei run e age-i save hoyeche — abar download korbo na
         snip = " ".join(j["text"].split())[:30]
         self._close_account_popup(page)                      # popup khola thakle Download button dhake
         a = self._scroll_to_tile(page, snip)
@@ -30888,7 +31026,7 @@ class Tab4Flow(tk.Frame):
         # Download click er por file start hote 5-15s lage -> ekbar click kore 30s porjonto opekkha (abar click na)
         d, picked, t0, shot_menu = None, False, time.time(), False
         self._log("  Download click hoyeche — 15s porjonto opekkha (na hole skip, baki gulo age, ei ta pore abar try)", "dim")
-        while time.time() - t0 < 15 and d is None:
+        while time.time() - t0 < 45 and d is None:
             d = self._wait_download(page, st, 1.2)
             if d is not None:
                 break
@@ -30912,8 +31050,8 @@ class Tab4Flow(tk.Frame):
                 picked = True
                 self._log(f"  download menu theke option select: {' '.join(pick['text'].split())[:30]!r}", "dim")
                 self._click_it(page, pick)
-                t0 = time.time()                              # menu theke click korar por-o 15s
-                while time.time() - t0 < 15 and d is None:
+                t0 = time.time()                              # menu theke click korar por-o 45s
+                while time.time() - t0 < 45 and d is None:
                     d = self._wait_download(page, st, 1.2)
                 break
         if d is None:
@@ -30945,7 +31083,17 @@ class Tab4Flow(tk.Frame):
                 pass
             e["why"] = e["fail_why"] = f"download howa file khub chhoto ({sz} byte) try {e['tries']}/3"
             return "fail" if e["tries"] >= 3 else "wait"
+        if self._dup_of_other(tmp, j):
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
+            st["dl"].clear()
+            e["why"] = e["fail_why"] = f"ei tile e onno tile er video download hoyeche (try {e['tries']}/3) \u2014 abar try hobe"
+            e["deferred"] = True
+            return "fail" if e["tries"] >= 3 else "wait"
         os.replace(tmp, j["dest"])
+        j["saved_ok"] = True
         return "ok"
 
     # ══════════════════════════ FLOW AUTOMATION (Playwright) ══════════════════════════
@@ -30955,6 +31103,9 @@ class Tab4Flow(tk.Frame):
         while True:
             if self._stop_ev.is_set():
                 raise FlowStop()
+# ===== REMOTE v2 P2B =====
+            if self._rc_shot_reqs:                                   # phone remote: Chrome cholar somoy-o screenshot service
+                self._rc_service_shot()
             left = end - time.time()
             if left <= 0:
                 return
@@ -31620,9 +31771,24 @@ class Tab4Flow(tk.Frame):
             page.keyboard.press("Control+A")
             page.keyboard.press("Delete")
             self._fw(page, 150)
-            page.evaluate(FLOW_JS_PASTE, text)               # paste
+            # REAL keystrokes (isTrusted=true) — JS paste event Flow e 'unusual activity' trigger korte pare
+            try:
+                lines = text.split("\n")
+                for li, ln in enumerate(lines):
+                    if ln:
+                        page.keyboard.type(ln, delay=random.randint(18, 45))
+                    if li < len(lines) - 1:
+                        page.keyboard.press("Shift+Enter")
+            except Exception:
+                pass
             self._fw(page, 500)
             cur = page.evaluate(FLOW_JS_ACTIVE_TEXT)
+            if snip not in norm(cur):
+                page.keyboard.press("Control+A")
+                page.keyboard.press("Delete")
+                page.evaluate(FLOW_JS_PASTE, text)           # fallback: JS paste
+                self._fw(page, 500)
+                cur = page.evaluate(FLOW_JS_ACTIVE_TEXT)
             if snip not in norm(cur):
                 page.keyboard.press("Control+A")
                 page.keyboard.press("Delete")
@@ -31672,6 +31838,10 @@ class Tab4Flow(tk.Frame):
         try:
             logs = [it for it in items if it[0] == "log"]
             if logs:
+                _rc = getattr(self.app, "rc", None)
+                if _rc is not None:                                  # remote log hook (Tab 4)
+                    for _, _ts, _m, _lv in logs:
+                        _rc.push_log(4, _m, _lv, _ts)
                 t = self.log_txt
                 at_end = t.yview()[1] >= 0.98
                 t.configure(state="normal")
@@ -31777,6 +31947,1725 @@ class Tab4Flow(tk.Frame):
         except Exception as e:
             self.app.note(f"Drop error: {e}", BAD)
         return event.action
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  PHONE REMOTE CONTROL — PC side bridge  (RemoteBridge)
+#  PC app Cloudflare Worker er sathe ekta OUTBOUND WebSocket (wss://) khule rekhe dey (polling nai).
+#  Library choice: "websocket-client" (pure-python, sync/thread based — tkinter er sathe shohoj,
+#  asyncio lagbe na, Windows e `pip install websocket-client` e hoye jay; _ensure_websocket() auto-install kore).
+#
+#  THREAD RULE: bg thread (_run) shudhu queue chhuy. Shob widget/App function UI thread e (_ui_tick, after-loop).
+#  Protocol (JSON text frames) — details REMOTE_TODO.txt e:
+#    PC -> Worker : "ping" (text, 25s)  | {"t":"hello"} | {"t":"state"} | {"t":"logs"} | {"t":"result"} | {"t":"shot"}
+#    Worker -> PC : "pong" (text)       | {"t":"cmd","id","tab","action",...}
+#  Auth: WS upgrade e header  X-Device-Key: <device key>   (key kokhono log e likha hoy na)
+# ═════════════════════════════════════════════════════════════════════════════
+RC_SETTINGS = os.path.join(WORKSPACE, "remote_settings.json")
+RC_ACTIONS = ("start", "stop", "force_stop", "fix_fails", "set_threads", "get_state", "screenshot")
+RC_SHOT_Q = {"Low": (50, 800), "Medium": (65, 1280), "High": (80, 1600)}   # quality, default max width
+# ===== REMOTE v2 BEGIN =====
+# phone theke screenshot e je section gulo chaite pare (Worker o validate kore). Ei list ar App/Tab3/Tab4 SECTIONS same hote hobe
+RC_SECTIONS = {1: ("script", "audio", "srt", "clips", "avatar", "settings", "export", "voice"),
+               2: (),
+               3: ("start", "anim", "chrome", "prompt", "anim3d"),
+               4: ("script", "avatar", "prompt", "setting", "log")}
+RC_TABNAME = {1: "Studio", 2: "Timeline", 3: "2D Anim", 4: "Flow"}
+# ===== REMOTE v2 END =====
+
+
+def _ensure_websocket():
+    """websocket-client import; na thakle pip install (_ensure_playwright er moto). -> (ok, err)"""
+    try:
+        import websocket  # noqa: F401
+        return True, None
+    except ImportError:
+        pass
+    try:
+        subprocess.check_call([find_python(), "-m", "pip", "install", "websocket-client"],
+                              creationflags=NOWIN, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        import importlib
+        importlib.invalidate_caches()
+        import websocket  # noqa: F401
+        return True, None
+    except Exception as e:
+        return False, ("websocket-client install hoy ni. CMD te 'pip install websocket-client' dao. (" + str(e)[:120] + ")")
+
+
+class RemoteBridge:
+    DEFAULTS = {"enabled": False, "url": "", "key": "", "tabs": {"1": True, "2": True, "3": True, "4": True},
+                "shot_quality": "Medium", "shot_width": 1280}
+
+    def __init__(self, app):
+        self.app = app
+        self.cfg = json.loads(json.dumps(self.DEFAULTS))
+        self.status = "Off"              # Off / Connecting / Connected / Disconnected / Wrong key / Error
+        self.status_msg = ""
+        self.last_ping = 0.0             # last pong/frame paya time (time.time())
+        self.cmd_log = collections.deque(maxlen=50)     # (time, "Tab4 start", "ok: ...")
+        self.listeners = []              # Tab 5 UI: fn() — UI thread e status/cmd_log change hole dakbe
+        self._stop = threading.Event()
+        self._thr = None
+        self._ws = None
+        self._out = queue.Queue()        # UI thread -> bridge thread (send korar jinish)
+        self._in = queue.Queue()         # bridge thread -> UI thread (Worker er command / event)
+        self._logs = collections.deque(maxlen=600)
+        self._logs_lock = threading.Lock()
+        self._last_state_json = ""
+        self._last_state_t = 0.0
+        self._last_calc_t = 0.0
+        self._need_full = False
+# ===== REMOTE v2 P2C =====
+        self._viewers = 1                # phone e koyjon dekhche (Worker jonay); 0 hole log/state pathai na
+        self.ui = RemoteUIMirror(self)   # REMOTE v3 — phone mirror
+        self._seen = collections.deque(maxlen=200)      # duplicate command id guard
+        self._shot_busy = False
+        self._tick_job = None
+        self._tick()
+
+    # ───────── settings ─────────
+    def load(self):
+        try:
+            d = _json_load(RC_SETTINGS, {})
+            if isinstance(d, dict):
+                for k in ("enabled", "url", "key", "shot_quality", "shot_width"):
+                    if k in d:
+                        self.cfg[k] = d[k]
+                if isinstance(d.get("tabs"), dict):
+                    for n in "1234":
+                        self.cfg["tabs"][n] = bool(d["tabs"].get(n, True))
+        except Exception:
+            pass
+        return self.cfg
+
+    def save(self):
+        try:
+            os.makedirs(WORKSPACE, exist_ok=True)
+            atomic_write(RC_SETTINGS, json.dumps(self.cfg, indent=2))
+        except Exception:
+            pass
+
+    def configure(self, **kw):
+        """Tab 5 UI theke: enabled/url/key/tabs/shot_quality/shot_width set + save + (on/off) apply."""
+        old = (self.cfg["enabled"], self.cfg["url"], self.cfg["key"])
+        for k, v in kw.items():
+            if k in self.cfg:
+                self.cfg[k] = v
+        self.cfg["url"] = str(self.cfg["url"]).strip().rstrip("/")
+        self.cfg["key"] = str(self.cfg["key"]).strip()
+        self.save()
+        if self.cfg["enabled"] and (not old[0] or old[1:] != (self.cfg["url"], self.cfg["key"])):
+            self.start()
+        elif not self.cfg["enabled"] and old[0]:
+            self.stop()
+
+    def ws_url(self, url=None):
+        u = (url if url is not None else self.cfg["url"]).strip().rstrip("/")
+        if u.startswith("https://"):
+            u = "wss://" + u[8:]
+        elif u.startswith("http://"):
+            u = "ws://" + u[7:]
+        elif not u.startswith(("wss://", "ws://")):
+            u = "wss://" + u
+        return u + "/ws/pc"
+
+    def _set_status(self, st, msg=""):
+        self.status, self.status_msg = st, msg
+        self._in.put(("changed", None))
+
+    # ───────── start / stop ─────────
+    def start(self):
+        if self._thr is not None and self._thr.is_alive():
+            self.stop()
+        if not self.cfg["url"] or not self.cfg["key"]:
+            self._set_status("Off", "URL / Device key dao")
+            return
+        self._stop.clear()
+        self._set_status("Connecting")
+        self._thr = threading.Thread(target=self._run, daemon=True, name="RemoteBridge")
+        self._thr.start()
+
+    def stop(self):
+        self._stop.set()
+        ws = self._ws
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:
+                pass
+        t = self._thr
+        if t is not None and t.is_alive() and t is not threading.current_thread():
+            t.join(1.5)
+        self._thr = None
+        self._ws = None
+        self._set_status("Off")
+
+    def shutdown(self):
+        """App _quit: bridge shundor bhabe bondho."""
+        try:
+            if self._tick_job:
+                self.app.after_cancel(self._tick_job)
+        except Exception:
+            pass
+        try:
+            self.stop()
+        except Exception:
+            pass
+
+    def test_connection(self, cb, url=None, key=None):
+        """Test button: one-shot connect (main connection ke chhuy na). cb(ok, msg) UI thread e call hoy."""
+        url = self.ws_url(url) if url is not None else self.ws_url()
+        key = (key if key is not None else self.cfg["key"]).strip()
+
+        def work():
+            ok, msg = False, ""
+            try:
+                good, err = _ensure_websocket()
+                if not good:
+                    raise RuntimeError(err)
+                import websocket
+                ws = websocket.create_connection(url, timeout=10, header=["X-Device-Key: " + key], origin=None)
+                ws.send("ping")
+                try:
+                    ws.settimeout(5)
+                    ws.recv()
+                except Exception:
+                    pass
+                ws.close()
+                ok, msg = True, "Connected ✓ (Worker thik ache, key thik ache)"
+            except Exception as e:
+                ok, msg = False, self._err_text(e)
+            self._in.put(("test", (cb, ok, msg)))
+        threading.Thread(target=work, daemon=True).start()
+
+    @staticmethod
+    def _err_text(e):
+        code = getattr(e, "status_code", None)
+        if code in (401, 403):
+            return "Wrong key — Device key mile ni"
+        if code == 429:
+            return "Onek bhul try — kichhu minute por abar dao (rate limit)"
+        if code == 404:
+            return "Worker URL thik na (404)"
+        s = str(e)
+        for bad in ("X-Device-Key",):
+            s = s.replace(bad, "…")
+        return "Connect hoy ni: " + s[:140]
+
+    # ───────── bridge thread: connect + recv loop + send loop ─────────
+    def _run(self):
+        ok, err = _ensure_websocket()
+        if not ok:
+            self._set_status("Error", err)
+            return
+        import websocket
+        delay = 2
+        while not self._stop.is_set():
+            url, key = self.ws_url(), self.cfg["key"]
+            t_conn = 0.0
+            try:
+                self._set_status("Connecting")
+                ws = websocket.create_connection(url, timeout=12, header=["X-Device-Key: " + key], origin=None)
+                self._ws = ws
+                ws.settimeout(0.5)
+                t_conn = time.time()
+                self.last_ping = t_conn
+                self._need_full = True
+                self._set_status("Connected")
+                ws.send(json.dumps({"t": "hello", "v": 1, "app": APP_VERSION,
+                                    "tabs": [int(n) for n in "1234" if self.cfg["tabs"].get(n)]}))
+                last_ping_sent, last_logs = time.time(), 0.0
+                while not self._stop.is_set():
+                    now = time.time()
+                    try:
+                        msg = ws.recv()
+                        if msg:
+                            self.last_ping = now
+                            self._on_frame(msg)
+                    except websocket.WebSocketTimeoutException:
+                        pass
+                    if now - last_ping_sent >= 25:               # keep-alive
+                        ws.send("ping")
+                        last_ping_sent = now
+                    if now - self.last_ping > 75:                # pong ashe na -> connection mora
+                        raise RuntimeError("keep-alive timeout")
+                    if now - last_logs >= 1.0 and self._viewers > 0:   # log batch ~1s e ekbar (keu na dekhle jomai thake) — REMOTE v2 P2C
+                        last_logs = now
+                        with self._logs_lock:
+                            items = [self._logs.popleft() for _ in range(min(100, len(self._logs)))]
+                        if items:
+                            ws.send(json.dumps({"t": "logs", "items": items}))
+                    try:
+                        while True:
+                            ws.send(self._out.get_nowait())
+                    except queue.Empty:
+                        pass
+                delay = 2
+                try:
+                    ws.close()
+                except Exception:
+                    pass
+            except Exception as e:
+                if self._stop.is_set():
+                    break
+                code = getattr(e, "status_code", None)
+                if code in (401, 403):
+                    self._set_status("Wrong key", "Device key mile ni — Tab 5 e thik kore abar ON koro")
+                    return                                       # bhul key diye bar bar try korbo na (rate limit)
+                self._set_status("Disconnected", self._err_text(e))
+            finally:
+                self._ws = None
+            if t_conn and time.time() - t_conn > 30:
+                delay = 2                                        # onek khon connected chhilo -> backoff reset
+            if self._stop.wait(delay):
+                break
+            delay = min(delay * 2, 60)                           # 2,4,8,...,60
+
+    def _on_frame(self, msg):
+        if msg == "pong":
+            return
+        try:
+            d = json.loads(msg)
+        except Exception:
+            return
+        if isinstance(d, dict) and d.get("t") == "cmd":
+            self._in.put(("cmd", d))
+        elif isinstance(d, dict) and d.get("t") == "ui":                # REMOTE v3
+            self._in.put(("ui", d))
+        elif isinstance(d, dict) and d.get("t") == "viewers":          # REMOTE v2 P2C
+            try:
+                n = max(0, min(50, int(d.get("n"))))
+            except Exception:
+                return
+            if n > 0 and self._viewers == 0:
+                self._need_full = True                                # keu dhukeche — state sathe sathe pathai
+                self.ui.resend = True
+            self._viewers = n
+            self._in.put(("changed", None))                          # Tab 5 label refresh — REMOTE v2 P2D
+
+    # ───────── hooks (any thread, non-blocking) ─────────
+    def push_log(self, tab, text, lv="info", ts=None):
+        """Tab er log line Worker er jonno queue te rakhe. Kokhono block/raise kore na."""
+        try:
+            if not self.cfg["enabled"] or self.status != "Connected":
+                return
+            if not self.cfg["tabs"].get(str(tab)):
+                return
+            ts = ts or time.strftime("%H:%M:%S")
+            for ln in str(text).replace("\r", "\n").split("\n"):
+                ln = ln.strip()
+                if ln:
+                    with self._logs_lock:
+                        self._logs.append({"tab": int(tab), "ts": ts, "lv": lv if lv in ("ok", "warn", "err") else "info",
+                                           "msg": ln[:400]})
+        except Exception:
+            pass
+
+    def _send(self, obj):
+        self._out.put(json.dumps(obj))
+
+    # ───────── UI thread tick ─────────
+    def _tick(self):
+        try:
+            self._drain_in()
+            try:
+                self.ui.tick()                                         # REMOTE v3
+            except Exception:
+                pass
+            if self.status == "Connected":
+                now = time.time()
+                if now - self._last_calc_t >= 1.5 or self._need_full:
+                    self._last_calc_t = now
+                    st = self.collect_state()
+                    js = json.dumps(st, sort_keys=True)
+                    beat = 4 if any(v.get("running") for v in st.values()) else 25     # idle e 25s (Cloudflare duration limit bachate)
+                    if self._viewers > 0 and (js != self._last_state_json or now - self._last_state_t >= beat or self._need_full):   # REMOTE v2 P2C
+                        self._last_state_json, self._last_state_t, self._need_full = js, now, False
+                        self._send({"t": "state", "tabs": st})
+        except Exception:
+            pass
+        try:
+            self._tick_job = self.app.after(250, self._tick)
+        except Exception:
+            pass
+
+    def _drain_in(self):
+        changed = False
+        try:
+            while True:
+                k, v = self._in.get_nowait()
+                if k == "cmd":
+                    self._handle(v)
+                elif k == "reply":
+                    self._reply(*v)
+                elif k == "ui":                                        # REMOTE v3
+                    try:
+                        self.ui.handle(v)
+                    except Exception:
+                        pass
+                elif k == "changed":
+                    changed = True
+                elif k == "test":
+                    cb, ok, msg = v
+                    try:
+                        cb(ok, msg)
+                    except Exception:
+                        pass
+        except queue.Empty:
+            pass
+        if changed:
+            self._fire()
+
+    def _fire(self):
+        for fn in list(self.listeners):
+            try:
+                fn()
+            except Exception:
+                pass
+
+    # ───────── state ─────────
+    def _tab_obj(self, n):
+        a = self.app
+        return {2: getattr(a, "tab2", None), 3: getattr(a, "tab3", None), 4: getattr(a, "tab4", None)}.get(n)
+
+    def _running(self, n):
+        a = self.app
+        try:
+            if n == 1:
+                return bool(a.proc or a.busy)
+            t = self._tab_obj(n)
+            if t is None:
+                return False
+            if n == 2:
+                return bool(getattr(t, "_exp_busy", False))
+            return bool(t.is_running())
+        except Exception:
+            return False
+
+    def collect_state(self):
+        """Prottek tab: {on, loaded, running, status, progress, threads, fails}. UI thread only."""
+        a = self.app
+        out = {}
+        for n in (1, 2, 3, 4):
+            s = {"on": bool(self.cfg["tabs"].get(str(n))), "loaded": True, "running": self._running(n),
+                 "status": "", "progress": 0, "threads": None, "fails": None}
+            try:
+                if n == 1:
+                    s["status"] = str(a.state_lbl.cget("text"))
+                    s["progress"] = round(float(a.pbar["value"]), 1)
+                elif n == 2:
+                    s["status"] = "Exporting…" if s["running"] else "Idle"
+                    s["progress"] = round(float(getattr(a.tab2, "_exp_pct", 0) or 0), 1) if s["running"] else 0
+                else:
+                    t = self._tab_obj(n)
+                    if t is None:
+                        s["loaded"] = False
+                        s["status"] = "Tab load hoy ni"
+                    else:
+                        s["status"] = str(t.run_lbl.cget("text"))
+                        s["progress"] = round(float(t.pbar["value"]), 1)
+                        s["threads"] = int(t.thr_var.get())
+                        if n == 4:
+                            s["fails"] = sum(len(b.get("failed") or ()) for b in t.scripts)
+                            s["browsers"] = [{"tid": k, "alive": bool(v)} for k, v in sorted(dict(getattr(t, "_rc_open", {}) or {}).items())]   # REMOTE v2 P2
+            except Exception:
+                pass
+            out[str(n)] = s
+        return out
+
+    # ───────── command handler (UI thread) ─────────
+    def _note_cmd(self, what, res):
+        self.cmd_log.append((time.strftime("%H:%M:%S"), what, res))
+        self._fire()
+
+    def _reply(self, cid, tab, action, ok, msg):
+        self._send({"t": "result", "id": cid, "tab": tab, "action": action, "ok": bool(ok), "msg": str(msg)[:300]})
+        if action == "get_state":
+            return                                                   # Worker er auto "init" get_state — log e dekhano dorkar nai
+        self._note_cmd(f"Tab{tab} {action}", ("ok: " if ok else "ERR: ") + str(msg)[:120])
+
+    def _handle(self, d):
+        """Whitelist validate -> kaj. Shudhu {id, tab, action, threads?, target?} — arbitrary code/path kono bhabei na."""
+        cid = str(d.get("id", ""))[:64]
+        action, tab = d.get("action"), d.get("tab")
+        if cid in self._seen:
+            return
+        self._seen.append(cid)
+        try:
+            if not self.cfg["enabled"]:
+                return self._reply(cid, tab, action, False, "Remote OFF")
+            if action not in RC_ACTIONS or not isinstance(tab, int) or isinstance(tab, bool) or tab not in (1, 2, 3, 4):
+                return self._reply(cid, tab, str(action)[:20], False, "Invalid command")
+            if not self.cfg["tabs"].get(str(tab)):
+                return self._reply(cid, tab, action, False, f"Tab {tab} phone theke control off kora ache")
+            if tab in (3, 4) and self._tab_obj(tab) is None:
+                return self._reply(cid, tab, action, False, f"Tab {tab} load hoy ni")
+            run = self._running(tab)
+            a, t = self.app, self._tab_obj(tab)
+            if action == "get_state":
+                self._need_full = True
+                return self._reply(cid, tab, action, True, "state pathano hocche")
+            if action == "screenshot":
+                return self._cmd_shot(cid, tab, str(d.get("target") or "app"), d.get("section"), d.get("thread"))   # REMOTE v2
+            if action == "set_threads":
+                if tab not in (3, 4):
+                    return self._reply(cid, tab, action, False, "Ei tab e Threads nei")
+                try:
+                    n = int(d.get("threads"))
+                except Exception:
+                    return self._reply(cid, tab, action, False, "threads number dao")
+                if not 1 <= n <= 15:
+                    return self._reply(cid, tab, action, False, "threads 1-15 er moddhe hote hobe")
+                if run:
+                    return self._reply(cid, tab, action, False, "Kaj cholche — thread songkha ekhon bodlano jabe na")
+                t.thr_var.set(str(n))                                # Tab 4: trace -> _cfg_changed
+                if tab == 3:
+                    t._save_threads()                                # Tab 3: combobox event nai tai nijei save
+                return self._reply(cid, tab, action, True, f"Threads = {n}")
+            if action == "start":
+                if run:
+                    return self._reply(cid, tab, action, False, "Already running")
+                if tab == 1:
+                    a.start()
+                elif tab == 2:
+                    t.export_video()                                 # Tab 2 er main run = Export button (export_video)
+                elif tab == 3:
+                    t._start()
+                else:
+                    t._start()
+                # start e PC te dialog ashte pare (script faka, replace? etc.) — tai 1.5s por dekhi sotti shuru holo ki na
+                def late(cid=cid, tab=tab):
+                    ok = self._running(tab)
+                    self._reply(cid, tab, "start", ok, "Shuru hoyeche" if ok else "Shuru hoy ni — PC te dialog/warning thakte pare, dekho")
+                return self.app.after(1500, late)
+            if action == "stop":
+                if not run:
+                    return self._reply(cid, tab, action, False, "Cholche na")
+                if tab == 1:
+                    a.stop()
+                elif tab == 2:
+                    t._exp_stop.set()                                # export_video() busy hole nijei stop kore; sorasori event set
+                    a.note("Export stop hochhe… (remote)", WARN)
+                else:
+                    t._stop()                                        # Tab 3: 1st=drain(soft); Tab 4: soft stop
+                return self._reply(cid, tab, action, True, "Stop dewa hoyeche")
+            if action == "force_stop":
+                if tab == 4:
+                    if not run:
+                        return self._reply(cid, tab, action, False, "Cholche na")
+                    t._force_stop()
+                    return self._reply(cid, tab, action, True, "Force stop dewa hoyeche")
+                if tab == 3:                                         # Tab 3: 2nd STOP click = force
+                    hub = getattr(t, "_hub", None)
+                    if hub is None:
+                        return self._reply(cid, tab, action, False, "Cholche na")
+                    if not hub.draining.is_set():
+                        return self._reply(cid, tab, action, False, "Age STOP dao, tarpor FORCE STOP")
+                    t._stop()
+                    return self._reply(cid, tab, action, True, "Force stop dewa hoyeche")
+                return self._reply(cid, tab, action, False, "Ei tab e Force stop nei")
+            if action == "fix_fails":
+                if tab != 4:
+                    return self._reply(cid, tab, action, False, "Fix fails shudhu Tab 4 e")
+                if run:
+                    return self._reply(cid, tab, action, False, "Already running")
+                t._start(only_failed=True)
+                def late2(cid=cid):
+                    ok = self._running(4)
+                    self._reply(cid, 4, "fix_fails", ok, "Fix fails shuru" if ok else "Shuru hoy ni — fail video nei ba PC te dialog")
+                return self.app.after(1500, late2)
+        except Exception as e:
+            self._reply(cid, tab, str(action)[:20], False, "Error: " + str(e)[:150])
+
+    # ───────── screenshot ─────────
+    def _shot_params(self):
+        q, w = RC_SHOT_Q.get(self.cfg.get("shot_quality"), RC_SHOT_Q["Medium"])
+        try:
+            w = int(self.cfg.get("shot_width") or w)
+        except Exception:
+            pass
+        return q, max(320, min(3000, w))
+
+# ===== REMOTE v2 BEGIN =====
+    def _cur_sections(self):
+        """Ekhon prottek tab e kon section dekha jacche (screenshot er por ferot dewar jonno). UI thread."""
+        out = {}
+        a = self.app
+        try:
+            out[1] = getattr(a, "cur", None)
+        except Exception:
+            out[1] = None
+        for n in (3, 4):
+            t = self._tab_obj(n)
+            out[n] = getattr(t, "cur", None) if t is not None else None
+        return out
+
+    def _cmd_shot(self, cid, tab, target, section="", thread=None):
+        # ager screenshot atke thakle (120s er beshi hole dhore nei atke geche)
+        if self._shot_busy and time.time() - getattr(self, "_shot_busy_t", 0) < 120:
+            return self._reply(cid, tab, "screenshot", False, "Ager screenshot ekhono cholche")
+        if target not in ("app", "browser"):
+            return self._reply(cid, tab, "screenshot", False, "target app/browser hote hobe")
+        if section is None:
+            section = ""
+        secs = RC_SECTIONS.get(tab, ())
+        if not isinstance(section, str) or len(section) > 12:
+            return self._reply(cid, tab, "screenshot", False, "Invalid section")
+        if section and target != "app":
+            return self._reply(cid, tab, "screenshot", False, "section shudhu app screenshot e")
+        if section == "*":
+            if not secs:
+                return self._reply(cid, tab, "screenshot", False, "Ei tab e section nei")
+            todo = list(secs)
+        elif section:
+            if section not in secs:
+                return self._reply(cid, tab, "screenshot", False, "Invalid section")
+            todo = [section]
+        else:
+            todo = [None]                                            # ekhon ja dekha jacche
+        # thread: None / "*" (shob browser) / 1..15   — Phase 2
+# ===== REMOTE v2 P2 BEGIN =====
+        if thread is not None and (target != "browser" or not (thread == "*" or (
+                isinstance(thread, int) and not isinstance(thread, bool) and 1 <= thread <= 15))):
+            return self._reply(cid, tab, "screenshot", False, "Invalid thread")
+        q, w = self._shot_params()
+        if target == "browser":
+            if tab != 4:
+                return self._reply(cid, tab, "screenshot", False, "Browser screenshot shudhu Tab 4 e (Tab 3 e ekhono nei)")
+            t = self._tab_obj(4)
+            if not t.is_running():
+                return self._reply(cid, tab, "screenshot", False, "browser not open — Flow cholche na")
+            opened = sorted(dict(getattr(t, "_rc_open", {}) or {}))
+            if not opened:
+                return self._reply(cid, tab, "screenshot", False, "browser not open — Chrome ekhono khole ni")
+            if thread is None or thread == "*":
+                tids = opened
+            elif thread in opened:
+                tids = [thread]
+            else:
+                return self._reply(cid, tab, "screenshot", False, f"Thread {thread} nei (ekhon {len(opened)} ta thread cholche)")
+            multi = len(opened) > 1
+            self._shot_busy = True
+            self._shot_busy_t = time.time()
+            job = {"lock": threading.Lock(), "n": len(tids), "done": 0, "ok": 0, "errs": [], "next": 0}
+            for pos, k in enumerate(tids):
+                lbl = f"Tab 4 Flow - Thread {k}" if multi else "Tab 4 Flow - browser"
+                req = {"quality": q, "t": time.time(), "done": False}
+
+                def cb(ok, data, err, lbl=lbl, pos=pos):         # oi thread theke ashe
+                    self._shot_finish(cid, 4, "browser", ok, data, err, q, w, label=lbl, job=job, idx=pos)
+                req["cb"] = cb
+                with t._rc_shot_lock:
+                    t._rc_shot_reqs[k] = req
+
+                def timeout(k=k, req=req):                       # thread busy / Chrome khole ni — oi ta fail, baki gulo thik
+                    with t._rc_shot_lock:
+                        if req.get("done"):
+                            return
+                        req["done"] = True
+                        if t._rc_shot_reqs.get(k) is req:
+                            t._rc_shot_reqs.pop(k, None)
+                    req["cb"](False, None, f"Thread {k} busy ba Chrome khola nei")
+                self.app.after(10000, timeout)
+            return
+# ===== REMOTE v2 P2 END =====
+        # target == "app": window er chobi (ek ba ekadhik section)
+        a = self.app
+        if tab in (3, 4) and self._tab_obj(tab) is None:
+            return self._reply(cid, tab, "screenshot", False, f"Tab {tab} load hoy ni")
+        was_min = False
+        hwnd_min = None
+        try:
+            if a.state() == "iconic":                              # minimized — focus churi na kore khule, chobi niye abar minimize
+                hwnd_min = self._win_restore_noactivate(a) if sys.platform == "win32" else None
+                if not hwnd_min:
+                    return self._reply(cid, tab, "screenshot", False, "App window minimized — PC te window ta khule rakho")
+                was_min = True
+        except Exception:
+            pass
+        self._shot_busy = True
+        self._shot_busy_t = time.time()
+        prev_tab = a.active_tab
+        prev_secs = self._cur_sections()
+        job = {"lock": threading.Lock(), "n": len(todo), "done": 0, "ok": 0, "errs": [], "next": 0}
+        tname = RC_TABNAME.get(tab, "")
+
+        def switch(sec):
+            """oi tab + section dekhao (PC er app e). sec=None -> shudhu tab."""
+            if sec:
+                if tab == 1:
+                    a.show(sec)                                    # App.show() nijei Tab 1 e niye jay
+                else:
+                    if a.active_tab != tab:
+                        a.show_tab(tab)
+                    self._tab_obj(tab).show(sec)
+            elif a.active_tab != tab:
+                a.show_tab(tab)
+
+        def restore():
+            """screenshot er age je tab/section chilo sheta ferot dao, tarpor (chilo hole) abar minimize."""
+            try:
+                ps = prev_secs.get(tab)
+                if todo != [None] and ps and tab in (1, 3, 4):
+                    cur_now = getattr(a, "cur", None) if tab == 1 else getattr(self._tab_obj(tab), "cur", None)
+                    if cur_now != ps:
+                        switch(ps)
+                if a.active_tab != prev_tab:
+                    a.show_tab(prev_tab)
+            except Exception:
+                pass
+            if was_min:                                          # agei minimized chilo — abar minimize (focus na niye)
+                self._win_minimize_noactivate(hwnd_min, a)
+
+        def grab(i):
+            sec = todo[i]
+            shown = sec or (prev_secs.get(tab) if tab != 2 else None) or ""
+            label = f"Tab {tab} {tname}" + (f" / {shown}" if shown else "")
+            kw = {"section": shown, "label": label, "job": job, "idx": i}
+            try:
+                from PIL import ImageGrab
+                a.update_idletasks()
+                img = None
+                if sys.platform == "win32":                      # 1) window er pura chobi — screen er baire/boro/onno window er niche thakleo kete jay na
+                    try:
+                        a.update()
+                        img = self._grab_full_window(a)
+                    except Exception:
+                        img = None
+                if img is None:                                  # 2) fallback: screen theke copy (shudhu jetuku screen e dekha jay)
+                    x, y, ww, hh = a.winfo_rootx(), a.winfo_rooty(), a.winfo_width(), a.winfo_height()
+                    try:
+                        img = ImageGrab.grab(bbox=(x, y, x + ww, y + hh), all_screens=True)
+                    except TypeError:
+                        img = ImageGrab.grab(bbox=(x, y, x + ww, y + hh))
+                    if img.convert("L").getextrema() == (0, 0):
+                        raise RuntimeError("Screen kalo — PC lock/sleep e ache?")
+                self._shot_finish(cid, tab, "app", True, img, "", q, w, **kw)
+            except ImportError:
+                self._shot_finish(cid, tab, "app", False, None, "Pillow (PIL) lagbe: pip install pillow", q, w, **kw)
+            except Exception as e:
+                self._shot_finish(cid, tab, "app", False, None, "Screen capture hoy ni: " + str(e)[:120], q, w, **kw)
+            if i + 1 < len(todo):                                # porer section
+                try:
+                    switch(todo[i + 1])
+                except Exception as e:
+                    # section e jete na parle oi ta fail dhore porerta te jai
+                    return skip_fail(i + 1, str(e)[:100])
+                a.after(500, lambda: grab(i + 1))
+            else:
+                restore()
+
+        def skip_fail(i, err):
+            sec = todo[i]
+            self._shot_finish(cid, tab, "app", False, None, "section e jete parini: " + err, q, w,
+                              section=sec or "", label=f"Tab {tab} {tname} / {sec}", job=job, idx=i)
+            if i + 1 < len(todo):
+                try:
+                    switch(todo[i + 1])
+                except Exception as e:
+                    return skip_fail(i + 1, str(e)[:100])
+                a.after(500, lambda: grab(i + 1))
+            else:
+                restore()
+
+        try:
+            switch(todo[0])
+            try:
+                a.lift()
+            except Exception:
+                pass
+        except Exception as e:
+            self._shot_busy = False
+            restore()
+            return self._reply(cid, tab, "screenshot", False, "Tab/section e jete parini: " + str(e)[:120])
+        a.after(1300 if was_min else 600, lambda: grab(0))
+# ===== REMOTE v2 END =====
+
+    def _win_restore_noactivate(self, a):
+        """Minimized window-ke focus/activate na kore khole (maximized chilo hole maximized e). hwnd return kore, na pele None."""
+        import ctypes
+        user32 = ctypes.windll.user32
+        V = ctypes.c_void_p
+        user32.GetAncestor.argtypes = [V, ctypes.c_uint]
+        user32.GetAncestor.restype = V
+        user32.ShowWindow.argtypes = [V, ctypes.c_int]
+        user32.GetWindowPlacement.argtypes = [V, V]
+
+        class POINT(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+        class RECT(ctypes.Structure):
+            _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                        ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+        class WP(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_uint), ("flags", ctypes.c_uint), ("showCmd", ctypes.c_uint),
+                        ("ptMin", POINT), ("ptMax", POINT), ("rcNormal", RECT)]
+        hwnd = user32.GetAncestor(a.winfo_id(), 2)
+        if not hwnd:
+            return None
+        wp = WP()
+        wp.length = ctypes.sizeof(WP)
+        to_max = False
+        if user32.GetWindowPlacement(hwnd, ctypes.byref(wp)):
+            to_max = bool(wp.flags & 2)                            # WPF_RESTORETOMAXIMIZED
+        user32.ShowWindow(hwnd, 9 if to_max else 4)                # SW_RESTORE (maximized) / SW_SHOWNOACTIVATE
+        try:
+            a.update()
+        except Exception:
+            pass
+        return hwnd
+
+    def _win_minimize_noactivate(self, hwnd, a):
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            user32.ShowWindow(hwnd, 7)                             # SW_SHOWMINNOACTIVE
+        except Exception:
+            try:
+                a.iconify()
+            except Exception:
+                pass
+
+    def _grab_full_window(self, a):
+        """Window-er POORA client area-r chobi (Windows PrintWindow + PW_RENDERFULLCONTENT).
+        Window screen-er baire gele, screen-er cheye boro hole, ba onno window-er niche thakleo kete jay na.
+        Kono karone kaj na korle (blank/fail) exception dey — caller ImageGrab fallback e jabe."""
+        import ctypes
+        from PIL import Image
+        user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+        V = ctypes.c_void_p
+        user32.GetAncestor.argtypes = [V, ctypes.c_uint]
+        user32.GetAncestor.restype = V
+        user32.GetClientRect.argtypes = [V, ctypes.c_void_p]
+        user32.GetDC.argtypes = [V]
+        user32.GetDC.restype = V
+        user32.ReleaseDC.argtypes = [V, V]
+        user32.PrintWindow.argtypes = [V, V, ctypes.c_uint]
+        user32.PrintWindow.restype = ctypes.c_int
+        gdi32.CreateCompatibleDC.argtypes = [V]
+        gdi32.CreateCompatibleDC.restype = V
+        gdi32.CreateCompatibleBitmap.argtypes = [V, ctypes.c_int, ctypes.c_int]
+        gdi32.CreateCompatibleBitmap.restype = V
+        gdi32.SelectObject.argtypes = [V, V]
+        gdi32.SelectObject.restype = V
+        gdi32.DeleteObject.argtypes = [V]
+        gdi32.DeleteDC.argtypes = [V]
+        gdi32.GetDIBits.argtypes = [V, V, ctypes.c_uint, ctypes.c_uint, V, V, ctypes.c_uint]
+        gdi32.GetDIBits.restype = ctypes.c_int
+
+        class RECT(ctypes.Structure):
+            _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                        ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+        class BMIH(ctypes.Structure):
+            _fields_ = [("biSize", ctypes.c_uint32), ("biWidth", ctypes.c_int32), ("biHeight", ctypes.c_int32),
+                        ("biPlanes", ctypes.c_uint16), ("biBitCount", ctypes.c_uint16),
+                        ("biCompression", ctypes.c_uint32), ("biSizeImage", ctypes.c_uint32),
+                        ("biXPelsPerMeter", ctypes.c_int32), ("biYPelsPerMeter", ctypes.c_int32),
+                        ("biClrUsed", ctypes.c_uint32), ("biClrImportant", ctypes.c_uint32)]
+
+        hwnd = user32.GetAncestor(a.winfo_id(), 2)                 # GA_ROOT = asol top-level window
+        if not hwnd:
+            raise RuntimeError("hwnd pai ni")
+        r = RECT()
+        user32.GetClientRect(hwnd, ctypes.byref(r))
+        w, h = int(r.right - r.left), int(r.bottom - r.top)
+        if w < 50 or h < 50:
+            raise RuntimeError("window size thik na")
+        sdc = user32.GetDC(None)
+        mdc = gdi32.CreateCompatibleDC(sdc)
+        bmp = gdi32.CreateCompatibleBitmap(sdc, w, h)
+        old = gdi32.SelectObject(mdc, bmp)
+        try:
+            ok = user32.PrintWindow(hwnd, mdc, 3)                  # PW_CLIENTONLY(1) | PW_RENDERFULLCONTENT(2)
+            if not ok:
+                raise RuntimeError("PrintWindow fail")
+            bmi = BMIH()
+            bmi.biSize = ctypes.sizeof(BMIH)
+            bmi.biWidth, bmi.biHeight = w, -h                      # minus = top-down
+            bmi.biPlanes, bmi.biBitCount, bmi.biCompression = 1, 32, 0
+            buf = ctypes.create_string_buffer(w * h * 4)
+            if not gdi32.GetDIBits(mdc, bmp, 0, h, buf, ctypes.byref(bmi), 0):
+                raise RuntimeError("GetDIBits fail")
+            img = Image.frombuffer("RGBA", (w, h), buf, "raw", "BGRA", 0, 1).convert("RGB")
+        finally:
+            gdi32.SelectObject(mdc, old)
+            gdi32.DeleteObject(bmp)
+            gdi32.DeleteDC(mdc)
+            user32.ReleaseDC(None, sdc)
+        lo, hi = img.convert("L").getextrema()
+        if lo == hi:                                               # pura ek rong = blank, bhul chobi
+            raise RuntimeError("blank capture")
+        return img
+
+# ===== REMOTE v2 BEGIN =====
+    def _shot_finish(self, cid, tab, target, ok, data, err, q, w, section="", label="", job=None, idx=0):
+        """data = PIL Image (app) ba JPEG bytes (browser). Resize + JPEG + base64 kore Worker e pathay. Any thread.
+        job (ekadhik chobir request) thakle: chobi gulo idx er krome pathay, shob shesh hole ekta result reply dey."""
+        def work():
+            res = None
+            b64 = None
+            try:
+                if not ok:
+                    raise RuntimeError(err or "screenshot hoy ni")
+                from PIL import Image
+                import io
+                img = data if not isinstance(data, (bytes, bytearray)) else Image.open(io.BytesIO(data))
+                img = img.convert("RGB")
+                if img.width > w:
+                    img = img.resize((w, max(1, int(img.height * w / img.width))), Image.LANCZOS)
+                qq = q
+                while True:                                      # Worker er limit (~1.3MB image) er niche rakhi
+                    buf = io.BytesIO()
+                    img.save(buf, "JPEG", quality=qq, optimize=True)
+                    if len(buf.getvalue()) <= 1300 * 1024 or qq <= 30:
+                        break
+                    qq -= 10
+                if len(buf.getvalue()) > 1300 * 1024:            # tao boro: chhoto kore abar
+                    img = img.resize((max(320, img.width * 2 // 3), max(1, img.height * 2 // 3)), Image.LANCZOS)
+                    buf = io.BytesIO()
+                    img.save(buf, "JPEG", quality=40, optimize=True)
+                b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+                res = (True, f"{img.width}x{img.height}, {len(buf.getvalue()) // 1024} KB", img.width, img.height)
+            except Exception as e:
+                res = (False, str(e)[:150], 0, 0)
+            if job is not None:                                  # nijer porar opekkha — chobi gulo order e jete
+                t0 = time.time()
+                while job["next"] < idx and time.time() - t0 < 30:
+                    time.sleep(0.03)
+            try:
+                if res[0]:
+                    self._send({"t": "shot", "id": cid, "tab": tab, "target": target, "section": section, "label": label,
+                                "mime": "image/jpeg", "w": res[2], "h": res[3], "data": b64})
+            except Exception as e:
+                res = (False, str(e)[:150], 0, 0)
+            if job is None:
+                self._shot_busy = False
+                self._in.put(("reply", (cid, tab, "screenshot", res[0], res[1])))   # UI thread e _reply hobe
+                return
+            with job["lock"]:
+                job["next"] = max(job["next"], idx + 1)
+                job["done"] += 1
+                if res[0]:
+                    job["ok"] += 1
+                else:
+                    job["errs"].append((label or section or "?") + ": " + res[1])
+                fin = job["done"] >= job["n"]
+            if fin:
+                self._shot_busy = False
+                msg = f"{job['ok']}/{job['n']} ta chobi pathano hoyeche"
+                if job["errs"]:
+                    msg += " | " + " ; ".join(job["errs"])[:180]
+                self._in.put(("reply", (cid, tab, "screenshot", job["ok"] > 0, msg)))
+        threading.Thread(target=work, daemon=True).start()
+
+# ===== REMOTE v2 END =====
+
+
+# ===== REMOTE v3 UI =====
+class RemoteUIMirror:
+    """Phone e app er section er mirror. Registry = curated: prottek control er id -> getter / setter / click.
+    Phone shudhu {view} / {set: id, value} / {click: id} pathate pare; PC id ta registry te khuje, na thakle reject.
+    Shob kichu UI thread e (RemoteBridge._tick / _drain_in theke)."""
+    TEXT_MAX = 20000
+
+    def __init__(self, rc):
+        self.rc = rc
+        self.view = None            # (tab, section) ba None (= Dashboard, kichu pathano lagbe na)
+        self.sig = ""
+        self.last = {}
+        self.t0 = 0.0
+        self.resend = True
+
+    # ───── registry helpers ─────
+    @staticmethod
+    def _e(cid, typ, label, get=None, group="", set=None, click=None, opts=None, ro=False, lock=False):
+        return {"id": cid, "type": typ, "label": label, "get": get, "set": set, "click": click,
+                "group": group, "opts": opts, "ro": ro, "lock": lock}
+
+    def _act(self, action, tab=4):
+        """START/STOP... — ager validated command path (RemoteBridge._handle) e-i pathai."""
+        import uuid
+        self.rc._handle({"id": uuid.uuid4().hex[:12], "tab": tab, "action": action})
+        return "_handled"
+
+    def _av_opts(self, t):
+        return ["(none)"] + [f"{k}. {b['name'].get().strip() or '(no name)'}"[:60] for k, b in enumerate(t.avatars, 1)]
+
+    def _av_label(self, t, b):
+        aid = b.get("avatar")
+        for k, a in enumerate(t.avatars, 1):
+            if aid and a["id"] == aid:
+                return f"{k}. {a['name'].get().strip() or '(no name)'}"[:60]
+        return "(none)"
+
+    def _set_av(self, t, b, v):
+        opts = self._av_opts(t)
+        if v not in opts:
+            raise ValueError("avatar list bodle geche — abar try koro")
+        b["avatar"] = None if v == "(none)" else t.avatars[opts.index(v) - 1]["id"]
+        t._paint_av_btn(b)
+        t._sc_changed()
+
+    @staticmethod
+    def _set_text(b, v):
+        txt = b["txt"]
+        txt.delete("1.0", "end")
+        txt.insert("1.0", v)                       # <<Modified>> -> ager mod() chole (save + count + sentence box)
+
+    @staticmethod
+    def _set_lang(b, v, changed):
+        if v not in FLOW_LANGS:
+            raise ValueError("language thik na")
+        b["lang"].set(v)
+        changed()
+
+    def _text_ctl(self, cid, label, b, group, changed_fn):
+        full = b["txt"].get("1.0", "end-1c")
+        big = len(full) > self.TEXT_MAX
+        return self._e(cid, "textarea", label + (f" (boro: {len(full)} char — phone e shudhu prothom {self.TEXT_MAX} dekhano, edit off)" if big else ""),
+                       lambda: b["txt"].get("1.0", "end-1c")[:self.TEXT_MAX], group=group,
+                       set=lambda v: self._set_text(b, v), ro=big, lock=True)
+
+    # ───── Tab 4 : web page app er moto sajay, tai ekhane shudhu data pathai ─────
+    # ===== REMOTE v6 T4 BEGIN =====
+    def _rid(self, b):
+        """Box er sthayi remote id — order bodlaleo / delete holeo phone er click bhul box e jabe na."""
+        if "rid" not in b:
+            self._ridn = getattr(self, "_ridn", 0) + 1
+            b["rid"] = self._ridn
+        return b["rid"]
+
+    @staticmethod
+    def _val(P, tail, fn, group=""):
+        return RemoteUIMirror._e(P + tail, "label", tail, lambda: str(fn()), group=group)
+
+    @staticmethod
+    def _t4_chips(b):
+        out = []
+        for k, lb in enumerate(b.get("chips") or (), 1):
+            sym = str(lb.cget("text")).split(" ")[0]
+            code = {"\u2705": "d", "\u274c": "f", "\u26aa": "i"}.get(sym, "r")
+            out.append(f"{k}{code}")
+        return ",".join(out)
+
+    def _t4(self, t, sec):
+        E = self._e
+        P = f"t4.{sec}."
+
+        def val(tail, fn, group=""):
+            return self._val(P, tail, fn, group)
+
+        def flag(tail, w):
+            return val(tail, lambda: "1" if str(w.cget("state")) != "disabled" else "0")
+
+        out = [val("v", lambda: "6")]
+        if sec == "script":
+            def set_thr(v):
+                n = int(v)
+                if not 1 <= n <= 15:
+                    raise ValueError("threads 1-15")
+                t.thr_var.set(str(n))
+            out += [
+                val("status", lambda: t.run_lbl.cget("text")),
+                val("stcol", lambda: t.run_lbl.cget("fg")),
+                val("info", lambda: t.run_info.cget("text")),
+                val("infocol", lambda: t.run_info.cget("fg")),
+                E(P + "prog", "progress", "Progress", lambda: round(float(t.pbar["value"]), 1)),
+                E(P + "threads", "select", "Threads", lambda: str(t.thr_var.get()), set=set_thr,
+                  opts=[str(i) for i in range(1, 16)], lock=True),
+                flag("canstart", t.start_btn), flag("canstop", t.stop_btn),
+                flag("canforce", t.force_btn), flag("canfix", t.fix_btn),
+                E(P + "start", "button", "START", click=lambda: self._act("start")),
+                E(P + "stop", "button", "STOP", click=lambda: self._act("stop")),
+                E(P + "force", "button", "FORCE STOP", click=lambda: self._act("force_stop")),
+                E(P + "fix", "button", "Fix fails", click=lambda: self._act("fix_fails")),
+                val("cnt", lambda: t.sc_cnt.cget("text")),
+                val("out", lambda: t.out_lbl.cget("text")),
+                E(P + "add", "button", "Add script", click=lambda: t._add_script(), lock=True),
+            ]
+            per = max(500, min(self.TEXT_MAX, self.T3_TEXT_BUDGET // max(1, len(t.scripts))))
+            for b in list(t.scripts):
+                Q = f"b{self._rid(b)}_"
+                g = str(b["rid"])
+                out += [
+                    E(P + Q + "name", "text", "Name", lambda b=b: b["name"].get(), group=g),
+                    val(Q + "color", lambda b=b: FLOW_COLORS[b["color"] % len(FLOW_COLORS)], g),
+                    E(P + Q + "av", "select", "Avatar", lambda b=b: self._av_label(t, b), group=g,
+                      set=lambda v, b=b: self._set_av(t, b, v), opts=self._av_opts(t), lock=True),
+                    E(P + Q + "lang", "select", "Language", lambda b=b: b["lang"].get(), group=g,
+                      set=lambda v, b=b: self._set_lang(b, v, t._sc_changed), opts=list(FLOW_LANGS), lock=True),
+                    val(Q + "cnt", lambda b=b: b["cnt"].cget("text"), g),
+                    val(Q + "sum", lambda b=b: b["sum"].cget("text"), g),
+                    val(Q + "chips", lambda b=b: self._t4_chips(b), g),
+                    E(P + Q + "text", "textarea", "Script", lambda b=b, n=per: b["txt"].get("1.0", "end-1c")[:n], group=g, ro=True),
+                    E(P + Q + "top", "button", "Top", group=g, click=lambda b=b: t._move_top(b), lock=True),
+                ]
+        elif sec == "avatar":
+            out.append(val("cnt", lambda: t.av_cnt.cget("text")))
+            for b in list(t.avatars):
+                Q = f"a{self._rid(b)}_"
+                g = str(b["rid"])
+                out += [
+                    E(P + Q + "name", "text", "Avatar name", lambda b=b: b["name"].get(), group=g),
+                    val(Q + "color", lambda b=b: FLOW_COLORS[b["color"] % len(FLOW_COLORS)], g),
+                    val(Q + "file", lambda b=b: os.path.basename(b.get("file") or ""), g),
+                ]
+        elif sec == "prompt":
+            out += [val("cnt", lambda: t.pr_cnt.cget("text")),
+                    E(P + "add", "button", "Add prompt", click=lambda: t._add_prompt(), lock=True)]
+            per = max(500, min(self.TEXT_MAX, self.T3_TEXT_BUDGET // max(1, len(t.prompts))))
+            for b in list(t.prompts):
+                Q = f"p{self._rid(b)}_"
+                g = str(b["rid"])
+                out += [
+                    E(P + Q + "name", "text", "Name", lambda b=b: b["name"].get(), group=g),
+                    val(Q + "color", lambda b=b: FLOW_COLORS[b["color"] % len(FLOW_COLORS)], g),
+                    E(P + Q + "lang", "select", "Language", lambda b=b: b["lang"].get(), group=g,
+                      set=lambda v, b=b: self._set_lang(b, v, t._pr_changed), opts=list(FLOW_LANGS), lock=True),
+                    val(Q + "cnt", lambda b=b: b["cnt"].cget("text"), g),
+                    E(P + Q + "text", "textarea", "Prompt", lambda b=b, n=per: b["txt"].get("1.0", "end-1c")[:n], group=g, ro=True),
+                ]
+        elif sec == "setting":
+            labels = [l for _, l in FLOW_RATIOS]
+
+            def set_ratio(v):
+                if v not in labels:
+                    raise ValueError("ratio thik na")
+                t.ratio_var.set(v)
+            out += [
+                E(P + "ratio", "select", "Video ratio", lambda: t.ratio_var.get(), set=set_ratio, opts=labels, lock=True),
+                val("acc", lambda: t.acc_lbl.get("1.0", "end-1c")),
+                val("credit", lambda: FLOW_CREDIT_COST),
+                E(P + "refresh", "button", "Refresh", click=lambda: t._refresh_profiles()),
+            ]
+        return out
+    # ===== REMOTE v6 T4 END =====
+
+# ===== REMOTE v4 =====
+    # ───── REMOTE v4: Tab 3 / Tab 1 mirror helpers ─────
+    @staticmethod
+    def _g(fn, default=""):
+        try:
+            return fn()
+        except Exception:
+            return default
+
+    @staticmethod
+    def _id(P, tail):
+        """id er tail (a-z0-9_ , max 24) — prefix kokhono kate na."""
+        return P + re.sub(r"[^a-z0-9_]", "_", str(tail).lower())[:24]
+
+    def _ro_text(self, cid, label, w, group):
+        """Boro text — shudhu dekha jabe (phone theke bodlano jabe na)."""
+        return self._e(cid, "textarea", label, lambda: w.get("1.0", "end-1c")[:self.TEXT_MAX], group=group, ro=True)
+
+    def _lbl(self, cid, label, w, group):
+        return self._e(cid, "label", label, lambda: str(w.cget("text")), group=group)
+
+    def _late_reply(self, tab, ok_fn, ok_msg, bad_msg):
+        """START er por 1.5s dekhi sotti shuru holo ki na (PC te dialog ashte pare)."""
+        import uuid
+        cid = uuid.uuid4().hex[:12]
+        rc = self.rc
+
+        def late():
+            ok = bool(self._g(ok_fn, False))
+            rc._reply(cid, tab, "ui_click", ok, ok_msg if ok else bad_msg)
+        rc.app.after(1500, late)
+        return "_handled"
+
+    def _run_btns(self, P, tab, force=True):
+        E = self._e
+        out = [E(P + "start", "button", "START", group="Run", click=lambda: self._act("start", tab)),
+               E(P + "stop", "button", "STOP", group="Run", click=lambda: self._act("stop", tab))]
+        if force:
+            out.append(E(P + "force", "button", "FORCE STOP", group="Run", click=lambda: self._act("force_stop", tab)))
+        return out
+
+    # ===== REMOTE v5 T3 BEGIN =====
+    # ───── Tab 3 : web page app er moto sajay, tai ekhane shudhu data pathai ─────
+    T3_TEXT_BUDGET = 100000          # shob prompt box er text mile (WebSocket message 1MB er niche thakte hobe)
+
+    def _t3_cached(self, key, fn, sec=3.0):
+        """Folder ghata (os.walk) protita second e na kore ~3s por por."""
+        c = self.__dict__.setdefault("_t3c", {})
+        now = time.time()
+        old = c.get(key)
+        if old is None or now - old[0] >= sec:
+            old = c[key] = (now, self._g(fn, ""))
+        return old[1]
+
+    @staticmethod
+    def _t3_skill_rows(d):
+        if not d or not os.path.isdir(d):
+            return ""
+        rows = []
+        for root, _dirs, files in os.walk(d):
+            for fn in sorted(files):
+                rows.append(os.path.relpath(os.path.join(root, fn), d))
+                if len(rows) >= 200:
+                    return "\n".join(rows)
+        return "\n".join(rows)
+
+    @staticmethod
+    def _t3_part_rows():
+        """Files list (app er _3d_refresh_files er moto) — Tk listbox e haat dey na."""
+        if not os.path.isdir(ANIM3D_OUT):
+            return "0 part  ·  0 file\n"
+        parts, others, rows = [], [], []
+        for d in os.listdir(ANIM3D_OUT):
+            fp = os.path.join(ANIM3D_OUT, d)
+            m = re.fullmatch(r"part (\d+)", d)
+            if m and os.path.isdir(fp):
+                parts.append((int(m.group(1)), fp))
+            elif os.path.isdir(fp) and d.startswith("old_"):
+                others.append(fp)
+        nfiles = 0
+        for num, fp in sorted(parts):
+            fl = sorted(f for f in os.listdir(fp) if os.path.isfile(os.path.join(fp, f)))
+            nfiles += len(fl)
+            rows.append(f"\U0001f4c1  part {num}   ({len(fl)} file)")
+            rows += [f"        • {fn}" for fn in fl]
+        rows += [f"\U0001f4e6  {os.path.basename(fp)}   (ager run, soriye rakha)" for fp in sorted(others)]
+        return f"{len(parts)} part  ·  {nfiles} file\n" + "\n".join(rows[:300])
+
+    def _t3_last(self, t):
+        items = t._3d_out_files()
+        if not items:
+            return ""
+        mt, p = items[0]
+        return (f"{os.path.basename(p)}\n{p}\n{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(mt))}  ·  "
+                f"{os.path.getsize(p) / 1048576:.2f} MB")
+
+    @staticmethod
+    def _t3_chips(t, b):
+        code = {"idle": "i", "queued": "q", "run": "r", "done": "d", "fail": "f", "imp": "m"}
+        return ",".join(f"{n}{code[t._pstate(b, n)]}" for n in b["nums"])
+
+    def _t3(self, t, sec):
+        E = self._e
+        P = f"t3.{sec}."
+
+        def val(tail, fn, group=""):
+            return E(P + tail, "label", tail, lambda: str(fn()), group=group)
+
+        def flag(tail, fn):
+            return val(tail, lambda: "1" if fn() else "0")
+
+        def area(tail, w, limit=None):
+            n = limit or self.TEXT_MAX
+            return E(P + tail, "textarea", tail, lambda: w.get("1.0", "end-1c")[:n], ro=True)
+
+        out = [val("v", lambda: "5")]               # web page ei diye bojhe PC update hoyeche
+        if sec == "start":
+            def set_n(var, lo, hi, v):
+                n = int(v)
+                if not lo <= n <= hi:
+                    raise ValueError(f"{lo}-{hi} er moddhe hote hobe")
+                var.set(str(n))
+                t._save_threads()
+
+            def force():
+                return self._act("force_stop", 3)
+            out += [
+                val("status", lambda: t.run_lbl.cget("text")),
+                val("stcol", lambda: t.run_lbl.cget("fg")),
+                E(P + "prog", "progress", "Progress", lambda: round(float(t.pbar["value"]), 1)),
+                val("info", lambda: t.info_lbl.cget("text")),
+                val("infocol", lambda: t.info_lbl.cget("fg")),
+                E(P + "threads", "select", "Threads", lambda: str(t.thr_var.get()),
+                  set=lambda v: set_n(t.thr_var, 1, 15, v), opts=[str(i) for i in range(1, 16)], lock=True),
+                E(P + "chkthr", "select", "Check threads", lambda: str(t.chk_thr_var.get()),
+                  set=lambda v: set_n(t.chk_thr_var, 1, 5, v), opts=[str(i) for i in range(1, 6)], lock=True),
+                val("after", lambda: t.start_after.get()),
+                flag("canstart", lambda: str(t.start_btn.cget("state")) != "disabled"),
+                flag("canstop", lambda: str(t.stop_btn.cget("state")) != "disabled"),
+                val("stoptxt", lambda: t.stop_btn.cget("text")),
+                E(P + "start", "button", "START", click=lambda: self._act("start", 3)),
+                E(P + "stop", "button", "STOP", click=lambda: self._act("stop", 3)),
+                E(P + "force", "button", "FORCE STOP", click=force),
+            ]
+        elif sec == "anim":
+            def check(b):
+                if t._chk_busy:
+                    raise ValueError("Check age thekei cholche")
+                if t._hub is not None:
+                    raise ValueError("Start cholche — shesh hole Check koro")
+                outd = t._out_dirs().get(b["id"], "")
+                names = os.listdir(outd) if os.path.isdir(outd) else []
+                if not any(_ANIM_DONE_RE.match(f) and f.lower().endswith((".html", ".htm")) for f in names):
+                    raise ValueError("Output e kono HTML file nei")       # nahole PC te dialog ashto
+                t._check_box(b)
+            out += [val("cnt", lambda: t.cnt_lbl.cget("text")),
+                    val("out", lambda: t.out_lbl.cget("text")),
+                    flag("busy", lambda: t._chk_busy or t._hub is not None)]
+            per = max(500, min(self.TEXT_MAX, self.T3_TEXT_BUDGET // max(1, len(t.boxes))))
+            for b in list(t.boxes):
+                Q = f"b{b['id']}_"                 # box er sthayi id (order bodlaleo bhul box e click jabe na)
+                g = str(b["id"])
+                out += [
+                    E(P + Q + "sel", "toggle", "Run", lambda b=b: bool(b["sel"].get()), group=g,
+                      set=lambda v, b=b: b["sel"].set(bool(v)), lock=True),
+                    E(P + Q + "name", "text", "Name", lambda b=b: b["name"].get(), group=g),
+                    val(Q + "color", lambda b=b: t.BOX_COLORS[b["color"]], g),
+                    val(Q + "cnt", lambda b=b: b["cnt"].cget("text"), g),
+                    val(Q + "sum", lambda b=b: b["sum"].cget("text"), g),
+                    val(Q + "chips", lambda b=b: self._t3_chips(t, b), g),
+                    val(Q + "chklbl", lambda b=b: b["chk_lbl"].cget("text"), g),
+                    area(Q + "text", b["txt"], per),
+                    E(P + Q + "top", "button", "Top", group=g, click=lambda b=b: t._move_top(b)),
+                    E(P + Q + "check", "button", "Check animations", group=g, click=lambda b=b: check(b), lock=True),
+                ]
+        elif sec == "chrome":
+            out += [val("base", lambda: t._chrome_base()),
+                    val("hidetxt", lambda: t.hide_btn.cget("text")),
+                    E(P + "hide", "button", "Hide / Unhide Chrome", click=lambda: t._toggle_hide())]
+            for j, pr in enumerate(list(t.chrome_profiles), 1):
+                def lim(pr=pr):
+                    lb = getattr(t, "_lim_lbls", {}).get(pr["dir"])
+                    return str(lb.cget("text")) if lb is not None else ""
+                out += [val(f"c{j}_name", lambda pr=pr: str(pr["name"])[:60]),
+                        val(f"c{j}_dir", lambda pr=pr: pr["dir"]),
+                        val(f"c{j}_lim", lim)]
+        elif sec == "prompt":
+            out += [area("main", t.prompt_txt), area("fix", t.fix_txt)]
+        elif sec == "anim3d":
+            def set_parts(v):
+                n = int(float(v))
+                if not 1 <= n <= 999:
+                    raise ValueError("Part 1-999")
+                t.d3_parts.set(str(n))
+
+            def set_chunk(v):
+                x = float(v)
+                if not 1 <= x <= 600:
+                    raise ValueError("Sec/part 1-600")
+                t.d3_chunk.set(f"{x:g}")
+
+            def set_auto(v):
+                t.d3_auto.set(bool(v))
+                t._3d_changed()
+                t._3d_auto_parts()
+
+            def d3_start():
+                if t._3d_busy:
+                    raise ValueError("3D already cholche")
+                if t._hub is not None:
+                    raise ValueError("2D Start cholche")
+                t._3d_start()
+                return self._late_reply(3, lambda: t._3d_busy, "Shuru hoyeche", "Shuru hoy ni — niche log dekho")
+
+            def d3_stop():
+                if not t._3d_busy:
+                    raise ValueError("Cholche na")
+                t._3d_stop_click()
+            out += [
+                flag("busy", lambda: t._3d_busy),
+                val("state", lambda: t.d3_state.cget("text")),
+                val("info", lambda: t.d3_info.cget("text")),
+                E(P + "start", "button", "START", click=d3_start),
+                E(P + "stop", "button", "STOP", click=d3_stop),
+                E(P + "parts", "number", "Part", lambda: str(t.d3_parts.get()), set=set_parts, lock=True),
+                E(P + "chunk", "number", "Sec/part", lambda: str(t.d3_chunk.get()), set=set_chunk, lock=True),
+                E(P + "auto", "toggle", "Auto part (audio theke)", lambda: bool(t.d3_auto.get()), set=set_auto, lock=True),
+                E(P + "norender", "toggle", "Claude frames render korbe na", lambda: bool(t.d3_norender.get()),
+                  set=lambda v: t.d3_norender.set(bool(v)), lock=True),
+                E(P + "calm", "toggle", "Shake kom (calm)", lambda: bool(t.d3_calm.get()),
+                  set=lambda v: t.d3_calm.set(bool(v)), lock=True),
+                val("after", lambda: t.d3_after.get()),
+                E(P + "skill", "text", "Claude skill nam", lambda: str(t.d3_skill_name.get())),
+                area("script", t.d3_script_txt),
+                area("srt", t.d3_srt_txt),
+                area("prompt", t.d3_prompt),
+                val("scriptp", lambda: t.d3_script_lbl.cget("text")),
+                val("srtp", lambda: t.d3_srt_lbl.cget("text")),
+                val("audio", lambda: t.d3_audio_lbl.cget("text")),
+                val("skilllbl", lambda: t.d3_skill_lbl.cget("text")),
+                val("skills", lambda: self._t3_cached("skill:" + str(t.d3.get("skill", "")),
+                                                      lambda: self._t3_skill_rows(t.d3.get("skill", "")))),
+                val("files", lambda: self._t3_cached("files", self._t3_part_rows)),
+                val("last", lambda: self._t3_cached("last", lambda: self._t3_last(t))),
+                val("log", lambda: t.d3_log.get("end-30l", "end-1c")[-3000:]),
+                val("live", lambda: t.d3_live.get("end-150l", "end-1c")[-9000:]),
+            ]
+        return out
+    # ===== REMOTE v5 T3 END =====
+
+    # ───── Tab 1 ─────
+    def _t1(self, a, sec):
+        E = self._e
+        P = f"t1.{sec}."
+        out = []
+        SENS = re.compile(r"KEY|TOKEN|PASS|SECRET|COOKIE|AUTH", re.I)
+        if sec == "script":
+            out += [E(P + "proj", "label", "Project", lambda: os.path.basename(a.proj or "") or "(none)", group="Script"),
+                    self._lbl(P + "count", "Sentences", a.script_count, "Script"),
+                    self._ro_text(P + "text", "Script", a.script_txt, "Script")]
+        elif sec == "audio":
+            out += [self._lbl(P + "name", "Audio", a.audio_name, "Audio"),
+                    self._lbl(P + "info", "Info", a.audio_info, "Audio"),
+                    E(P + "note", "label", "Note", lambda: "Audio import/remove PC te korte hobe", group="Audio")]
+        elif sec == "srt":
+            out += [self._lbl(P + "info", "SRT", a.srt_info, "SRT"),
+                    self._ro_text(P + "text", "SRT text", a.srt_txt, "SRT")]
+        elif sec == "clips":
+            out += [self._lbl(P + "banner", "Clips", a.clips_banner, "Clips"),
+                    E(P + "fit", "toggle", "Fit clips", lambda: str(a.fit_var.get()) == "1", group="Clips",
+                      set=lambda v: a.fit_var.set("1" if v else "0"), lock=True),
+                    E(P + "note", "label", "Note", lambda: "Clip import/delete PC te korte hobe", group="Clips")]
+        elif sec == "avatar":
+            for i, (k, v) in enumerate(list(a.avv.items()), 1):
+                out.append(E(self._id(P, f"v{i}_{k}"), "label", k, lambda v=v: str(v.get()), group="Avatar"))
+            for i, (k, v) in enumerate(list(a.subv.items()), 1):
+                out.append(E(self._id(P, f"s{i}_{k}"), "label", k, lambda v=v: str(v.get()), group="Subtitle"))
+        elif sec == "settings":
+            i = 0
+            for k, v in list(a.sv.items()):
+                if SENS.search(str(k)):
+                    continue                                   # API key / secret kokhono phone e jabe na
+                i += 1
+                out.append(E(self._id(P, f"s{i}_{k}"), "label", k, lambda v=v: str(v.get()), group="Settings"))
+            out.append(E(P + "vol", "label", "Volume %", lambda: str(a.vol_pct.get()), group="Settings"))
+            out.append(E(P + "hid", "label", "Note", lambda: "API key / password phone e dekhano hoy na", group="Settings"))
+        elif sec == "export":
+            out += [self._lbl(P + "status", "Status", a.state_lbl, "Run"),
+                    E(P + "prog", "progress", "Progress", lambda: round(float(a.pbar["value"]), 1), group="Run"),
+                    E(P + "mode", "label", "Mode", lambda: str(a.mode.get()), group="Export"),
+                    E(P + "dir", "label", "Save to", lambda: str(a.out_dir.get()) or "(project folder)", group="Export"),
+                    E(P + "fname", "text", "File name", lambda: str(a.out_name.get()), group="Export"),
+                    self._lbl(P + "hint", "Info", a.out_hint, "Export")]
+            for i, (k, w) in enumerate(list(a.chk.items()), 1):
+                out.append(E(self._id(P, f"k{i}_{k}"), "label", str(k), lambda w=w: str(w.cget("text")), group="Checks"))
+            out += self._run_btns(P, 1, force=False)
+        elif sec == "voice":
+            out += [E(P + "state", "label", "Voice+SRT", lambda: "Cholche" if a._voice_main_running else "Idle", group="Voice"),
+                    E(P + "chrome", "label", "Chrome window", lambda: "Hidden" if a._voice_chrome_hidden else "Visible", group="Voice"),
+                    E(P + "note", "label", "Note", lambda: "Voice START/STOP PC te korte hobe (dialog lage)", group="Voice")]
+        return out
+
+    def build(self, tab, sec):
+        rc = self.rc
+        out = []
+        try:
+            if tab == 4:
+                t = rc._tab_obj(4)
+                out = self._t4(t, sec) if t is not None else []
+            elif tab == 3:
+                t = rc._tab_obj(3)
+                out = self._t3(t, sec) if t is not None else []
+            elif tab == 1:
+                out = self._t1(rc.app, sec)
+        except Exception:
+            out = []
+        if not out:
+            out = [self._e(f"t{tab}.{sec or 'x'}.note", "label", "Info",
+                           lambda: "Ei tab/section er mirror toiri hoy ni \u2014 Dashboard (START/STOP/screenshot) use koro.")]
+        for e in out:
+            if e["type"] in ("text", "textarea"):
+                e["ro"] = True                       # REMOTE v4: script / prompt / name phone theke bodlano jabe na
+        return out
+
+    # ───── phone theke command ─────
+    def _modal(self):
+        try:
+            return self.rc.app.grab_current() is not None
+        except Exception:
+            return False
+
+    def handle(self, d):
+        rc = self.rc
+        cid = str(d.get("id", ""))[:64]
+        op = d.get("op")
+        if cid in rc._seen:
+            return
+        rc._seen.append(cid)
+        tab = d.get("tab") if isinstance(d.get("tab"), int) and not isinstance(d.get("tab"), bool) else 0
+        try:
+            if not rc.cfg["enabled"]:
+                return rc._reply(cid, tab, "ui_" + str(op)[:8], False, "Remote OFF")
+            if op == "view":
+                sec = d.get("section", "")
+                if tab not in (1, 2, 3, 4) or not isinstance(sec, str) or (sec != "" and sec not in RC_SECTIONS.get(tab, ())):
+                    return rc._reply(cid, tab, "ui_view", False, "Invalid view")
+                if sec == "":
+                    self.view = None
+                    return
+                if not rc.cfg["tabs"].get(str(tab)):
+                    return rc._reply(cid, tab, "ui_view", False, f"Tab {tab} phone theke control off kora ache")
+                self.view = (tab, sec)
+                self.resend = True
+                self.tick(force=True)
+                return
+            if op not in ("set", "click"):
+                return rc._reply(cid, tab, "ui_op", False, "Invalid command")
+            ctl = str(d.get("ctl", ""))
+            m = re.match(r"^t([1-4])\.([a-z0-9]{1,10})\.([a-z0-9_]{1,24})$", ctl)
+            if not m:
+                return rc._reply(cid, tab, "ui_" + op, False, "Invalid control id")
+            tab, sec = int(m.group(1)), m.group(2)
+            if sec not in RC_SECTIONS.get(tab, ()):
+                return rc._reply(cid, tab, "ui_" + op, False, "Invalid control id")
+            if not rc.cfg["tabs"].get(str(tab)):
+                return rc._reply(cid, tab, "ui_" + op, False, f"Tab {tab} phone theke control off kora ache")
+            if self._modal():
+                return rc._reply(cid, tab, "ui_" + op, False, "PC te dialog khola ache — age oita bondho koro")
+            e = {x["id"]: x for x in self.build(tab, sec)}.get(ctl)
+            if e is None:
+                return rc._reply(cid, tab, "ui_" + op, False, "Control paoa jay ni (list bodle geche) — abar kholo")
+            if e.get("ro"):
+                return rc._reply(cid, tab, "ui_" + op, False, "Text phone theke bodlano jabe na (shudhu dekha jabe)" if e["type"] in ("text", "textarea") else "Eta read-only (phone theke bodlano jabe na)")
+            if e.get("lock") and rc._running(tab):
+                return rc._reply(cid, tab, "ui_" + op, False, "Kaj cholche — ekhon bodlano jabe na")
+            if op == "set":
+                fn = e.get("set")
+                v = d.get("value")
+                if fn is None:
+                    return rc._reply(cid, tab, "ui_set", False, "Eta bodlano jay na")
+                if e["type"] == "toggle" and not isinstance(v, bool):
+                    return rc._reply(cid, tab, "ui_set", False, "Value thik na")
+                if e["type"] in ("number", "slider") and (isinstance(v, bool) or not isinstance(v, (int, float))):
+                    return rc._reply(cid, tab, "ui_set", False, "Number dao")
+                if e["type"] in ("text", "textarea", "select"):
+                    if not isinstance(v, str) or len(v) > self.TEXT_MAX:
+                        return rc._reply(cid, tab, "ui_set", False, "Value thik na ba onek boro")
+                    if e["type"] == "select" and v not in (e.get("opts") or ()):
+                        return rc._reply(cid, tab, "ui_set", False, "Option thik na")
+                fn(v)
+                rc._reply(cid, tab, "ui_set", True, "Hoyeche")
+            else:
+                fn = e.get("click")
+                if fn is None:
+                    return rc._reply(cid, tab, "ui_click", False, "Eta click korar na")
+                r = fn()
+                if r != "_handled":                  # START/STOP... nijei reply dey
+                    rc._reply(cid, tab, "ui_click", True, "Hoyeche")
+            self.tick(force=True)
+        except Exception as ex:
+            rc._reply(cid, tab, "ui_" + str(op)[:8], False, "Error: " + str(ex)[:120])
+
+    # ───── PC -> phone: schema + diff (UI thread, ~1s) ─────
+    def tick(self, force=False):
+        rc = self.rc
+        if self.view is None or rc.status != "Connected" or rc._viewers <= 0 or not rc.cfg["enabled"]:
+            return
+        now = time.time()
+        if not force and now - self.t0 < 1.0:
+            return
+        self.t0 = now
+        tab, sec = self.view
+        ents = self.build(tab, sec)
+        vals = {}
+        for e in ents:
+            if e.get("get") is not None:
+                try:
+                    vals[e["id"]] = e["get"]()
+                except Exception:
+                    vals[e["id"]] = ""
+        sig = json.dumps([[e["id"], e["type"], e["label"], e["group"], e["opts"], e["ro"], e["lock"]] for e in ents], ensure_ascii=False)
+        if sig != self.sig or self.resend:
+            self.sig, self.resend, self.last = sig, False, dict(vals)
+            ctls = [{"id": e["id"], "type": e["type"], "label": e["label"], "group": e["group"], "opts": e["opts"],
+                     "ro": e["ro"], "lock": e["lock"], "val": vals.get(e["id"])} for e in ents]
+            rc._send({"t": "ui_schema", "tab": tab, "section": sec, "controls": ctls})
+            return
+        diff = {k: v for k, v in vals.items() if self.last.get(k) != v}
+        if diff:
+            self.last.update(diff)
+            rc._send({"t": "ui_vals", "tab": tab, "section": sec, "vals": diff})
+# ===== REMOTE v3 UI END =====
+
+
+class Tab5Remote(tk.Frame):
+    """Tab 5 · Remote — phone theke control er settings. Shob logic RemoteBridge (app.rc) e; eta shudhu UI."""
+
+    def __init__(self, app):
+        super().__init__(app, bg=BG)
+        self.app = app
+        self.rc = getattr(app, "rc", None)
+        self._job = None
+        self._on = False
+        cfg = self.rc.cfg if self.rc else RemoteBridge.DEFAULTS
+        self.v_url = tk.StringVar(value=cfg.get("url", ""))
+        self.v_key = tk.StringVar(value=cfg.get("key", ""))
+        self.v_q = tk.StringVar(value=cfg.get("shot_quality", "Medium"))
+        self.v_w = tk.StringVar(value=str(cfg.get("shot_width", 1280)))
+        self.v_tabs = {n: tk.BooleanVar(value=bool(cfg.get("tabs", {}).get(n, True))) for n in "1234"}
+        self._on = bool(cfg.get("enabled"))
+
+        app.header(self, "Remote", "Phone theke ei PC er app control koro (Cloudflare Worker diye)")
+        box = tk.Frame(self, bg=PANEL)
+        box.pack(fill="x", padx=22, pady=(0, 10))
+        g = tk.Frame(box, bg=PANEL)
+        g.pack(fill="x", padx=14, pady=12)
+        g.columnconfigure(1, weight=1)
+
+        # ON/OFF + status
+        r = tk.Frame(g, bg=PANEL)
+        r.grid(row=0, column=0, columnspan=3, sticky="we", pady=(0, 10))
+        self.sw = mkbtn(r, "", self._toggle, "ghost", padx=20)
+        self.sw.pack(side="left")
+        self.st_lbl = mklabel(r, "Off", 11, MUTED, True, bg=PANEL)
+        self.st_lbl.pack(side="left", padx=(16, 8))
+        self.ping_lbl = mklabel(r, "", 9, MUTED, bg=PANEL)
+        self.ping_lbl.pack(side="left")
+# ===== REMOTE v2 P2D =====
+        self.phone_lbl = mklabel(r, "", 10, MUTED, True, bg=PANEL)
+        self.phone_lbl.pack(side="left", padx=(16, 0))
+
+        mklabel(g, "Worker URL", 10, MUTED, bg=PANEL).grid(row=1, column=0, sticky="w", pady=4)
+        mkentry(g, self.v_url, 50).grid(row=1, column=1, sticky="we", padx=10, pady=4)
+        mklabel(g, "Device key", 10, MUTED, bg=PANEL).grid(row=2, column=0, sticky="w", pady=4)
+        self.key_ent = mkentry(g, self.v_key, 50, show="\u2022")
+        self.key_ent.grid(row=2, column=1, sticky="we", padx=10, pady=4)
+        self.show_btn = mkbtn(g, "Show", self._toggle_key, "ghost", pady=3, padx=10)
+        self.show_btn.grid(row=2, column=2, sticky="w")
+
+        mklabel(g, "Phone theke control", 10, MUTED, bg=PANEL).grid(row=3, column=0, sticky="w", pady=4)
+        tr = tk.Frame(g, bg=PANEL)
+        tr.grid(row=3, column=1, sticky="w", padx=10)
+        for n, nm in (("1", "Tab 1"), ("2", "Tab 2"), ("3", "Tab 3"), ("4", "Tab 4")):
+            tk.Checkbutton(tr, text=nm, variable=self.v_tabs[n], command=self._apply, bg=PANEL, fg=FG,
+                           selectcolor=PANEL2, activebackground=PANEL, activeforeground=FG,
+                           highlightthickness=0, font=(FONT, 10)).pack(side="left", padx=(0, 12))
+
+        mklabel(g, "Screenshot", 10, MUTED, bg=PANEL).grid(row=4, column=0, sticky="w", pady=4)
+        sr = tk.Frame(g, bg=PANEL)
+        sr.grid(row=4, column=1, sticky="w", padx=10)
+        cb = ttk.Combobox(sr, textvariable=self.v_q, values=list(RC_SHOT_Q), state="readonly", width=9)
+        cb.pack(side="left")
+        cb.bind("<<ComboboxSelected>>", lambda e: self._apply())
+        mklabel(sr, "max width", 10, MUTED, bg=PANEL).pack(side="left", padx=(16, 6))
+        mkentry(sr, self.v_w, 6).pack(side="left")
+        mklabel(sr, "px", 9, MUTED, bg=PANEL).pack(side="left", padx=4)
+
+        br = tk.Frame(g, bg=PANEL)
+        br.grid(row=5, column=0, columnspan=3, sticky="w", pady=(12, 0))
+        mkbtn(br, "\U0001F4BE Save", self._apply, "primary", pady=5, padx=16).pack(side="left")
+        mkbtn(br, "\u26A1 Test connection", self._test, "ghost", pady=5, padx=14).pack(side="left", padx=8)
+        self.test_lbl = mklabel(br, "", 9, MUTED, bg=PANEL)
+        self.test_lbl.pack(side="left", padx=8)
+
+        mklabel(self, "Phone theke asha command (sesh 50 ta)", 10, MUTED).pack(anchor="w", padx=24, pady=(4, 4))
+        lf = tk.Frame(self, bg=PANEL)
+        lf.pack(fill="both", expand=True, padx=22, pady=(0, 14))
+        self.cmd_txt = tk.Text(lf, bg=PANEL, fg=FG, relief="flat", bd=0, font=(MONO, 9), height=8,
+                               state="disabled", wrap="none", highlightthickness=0, padx=10, pady=8)
+        sb = ttk.Scrollbar(lf, orient="vertical", command=self.cmd_txt.yview)
+        self.cmd_txt.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.cmd_txt.pack(side="left", fill="both", expand=True)
+        self.cmd_txt.tag_configure("ok", foreground=OK)
+        self.cmd_txt.tag_configure("err", foreground=BAD)
+        self.cmd_txt.tag_configure("dim", foreground=MUTED)
+
+        if self.rc is None:
+            self.st_lbl.configure(text="Remote module load hoy ni", fg=BAD)
+            self.sw.configure(state="disabled")
+        else:
+            self.rc.listeners.append(self._refresh)
+        self._style_sw()
+        self._refresh()
+
+    # ───── helpers ─────
+    def _style_sw(self):
+        self.sw.configure(text="\u25CF  Remote ON" if self._on else "\u25CB  Remote OFF",
+                          bg=OK if self._on else PANEL2, fg="#06190f" if self._on else FG,
+                          activebackground=OK if self._on else PANEL2)
+        self.sw._kind = "primary" if self._on else "ghost"
+
+    def _toggle_key(self):
+        hidden = bool(self.key_ent.cget("show"))
+        self.key_ent.configure(show="" if hidden else "\u2022")
+        self.show_btn.configure(text="Hide" if hidden else "Show")
+
+    def _toggle(self):
+        self._on = not self._on
+        self._style_sw()
+        self._apply()
+
+    def _apply(self):
+        if self.rc is None:
+            return
+        try:
+            w = int(self.v_w.get().strip() or 1280)
+        except ValueError:
+            w = 1280
+        w = max(320, min(3000, w))
+        self.v_w.set(str(w))
+        if self._on and not (self.v_url.get().strip() and self.v_key.get().strip()):
+            self._on = False
+            self._style_sw()
+            self.test_lbl.configure(text="Age Worker URL ar Device key dao", fg=WARN)
+        self.rc.configure(enabled=self._on, url=self.v_url.get(), key=self.v_key.get(),
+                          tabs={n: bool(v.get()) for n, v in self.v_tabs.items()},
+                          shot_quality=self.v_q.get(), shot_width=w)
+        self._refresh()
+
+    def _test(self):
+        if self.rc is None:
+            return
+        if not self.v_url.get().strip() or not self.v_key.get().strip():
+            self.test_lbl.configure(text="Age URL ar Device key dao", fg=WARN)
+            return
+        self.test_lbl.configure(text="Testing\u2026", fg=MUTED)
+
+        def done(ok, msg):
+            try:
+                self.test_lbl.configure(text=msg, fg=OK if ok else BAD)
+            except tk.TclError:
+                pass
+        self.rc.test_connection(done, url=self.v_url.get(), key=self.v_key.get())
+
+    def _refresh(self):
+        rc = self.rc
+        if rc is None:
+            return
+        try:
+            col = {"Connected": OK, "Connecting": WARN, "Disconnected": WARN, "Wrong key": BAD, "Error": BAD}.get(rc.status, MUTED)
+            self.st_lbl.configure(text=rc.status + (" \u2014 " + rc.status_msg if rc.status_msg and rc.status != "Connected" else ""), fg=col)
+            self.ping_lbl.configure(text=("last ping: " + time.strftime("%H:%M:%S", time.localtime(rc.last_ping))) if rc.last_ping else "")
+            _v = getattr(rc, "_viewers", 0)
+            if rc.status != "Connected":
+                self.phone_lbl.configure(text="")
+            elif _v > 0:
+                self.phone_lbl.configure(text="\U0001F4F1 Phone: Active" + (f" ({_v})" if _v > 1 else ""), fg=OK)
+            else:
+                self.phone_lbl.configure(text="\U0001F4F1 Phone: Inactive", fg=MUTED)
+            t = self.cmd_txt
+            t.configure(state="normal")
+            t.delete("1.0", "end")
+            for ts, what, res in list(rc.cmd_log)[::-1]:
+                t.insert("end", ts + "  ", "dim")
+                t.insert("end", f"{what:<18}", "info")
+                t.insert("end", res + "\n", "ok" if res.startswith("ok") else "err")
+            t.configure(state="disabled")
+        except tk.TclError:
+            pass
+
+    def _tick(self):
+        self._refresh()
+        self._job = self.after(2000, self._tick)
+
+    def activate(self):
+        self._refresh()
+        if self._job is None:
+            self._job = self.after(2000, self._tick)
+
+    def deactivate(self):
+        if self._job is not None:
+            self.after_cancel(self._job)
+            self._job = None
+
+    def shutdown(self):
+        self.deactivate()
+        try:
+            if self.rc is not None and self._refresh in self.rc.listeners:
+                self.rc.listeners.remove(self._refresh)
+        except Exception:
+            pass
 
 
 class App(_Base):
@@ -31888,6 +33777,26 @@ class App(_Base):
             except Exception:
                 pass
 
+        # ── Phone Remote Control (Tab 5 UI baki — REMOTE_TODO.txt dekho). Default OFF; settings: remote_settings.json
+        try:
+            self.rc = RemoteBridge(self)
+            self.rc.load()
+            if self.rc.cfg["enabled"] and self.rc.cfg["url"] and self.rc.cfg["key"]:
+                self.after(2500, self.rc.start)                      # app start e auto-connect
+        except Exception:
+            self.rc = None
+        try:
+            self.tab5 = Tab5Remote(self)      # Tab 5: Remote settings (shown by show_tab(5))
+        except Exception:
+            import traceback
+            self.tab5 = None
+            try:
+                os.makedirs(WORKSPACE, exist_ok=True)
+                with open(os.path.join(WORKSPACE, "tab5_error.log"), "w", encoding="utf-8") as _f:
+                    _f.write(traceback.format_exc())
+            except Exception:
+                pass
+
         self.statusbar = mklabel(self, "", 9, MUTED, bg=SIDE, anchor="w", padx=16, pady=5)
         self.statusbar.pack(fill="x", side="bottom")
         tk.Frame(self, bg=PANEL2, height=1).pack(fill="x", side="bottom")
@@ -31950,7 +33859,7 @@ class App(_Base):
         tk.Frame(self, bg=PANEL2, height=1).pack(fill="x")
         self._tabs = {}
         for n, text in ((1, "Tab 1  ·  Studio"), (2, "Tab 2  ·  Timeline Editor"), (3, "Tab 3  ·  2D Animation"),
-                        (4, "Tab 4  ·  Flow Video")):
+                        (4, "Tab 4  ·  Flow Video")):                 # Tab 5 (Remote) ekhon upor-dane button e
             h = tk.Frame(bar, bg=SIDE, cursor="hand2")
             h.pack(side="left", padx=(16 if n == 1 else 4, 4), fill="y")
             ul = tk.Frame(h, bg=SIDE, height=3)
@@ -31969,8 +33878,11 @@ class App(_Base):
             ul.configure(bg=ACCENT if on else SIDE)
 
     def show_tab(self, n):
-        if n == self.active_tab or (n == 3 and self.tab3 is None) or (n == 4 and self.tab4 is None):
-            if n == 3 and self.tab3 is None:
+        if n == self.active_tab or (n == 3 and self.tab3 is None) or (n == 4 and self.tab4 is None) \
+                or (n == 5 and getattr(self, "tab5", None) is None):
+            if n == 5 and getattr(self, "tab5", None) is None:
+                messagebox.showerror("Tab 5", "Tab 5 load hoy ni. Details: Documents/AI Video Editor/tab5_error.log")
+            elif n == 3 and self.tab3 is None:
                 messagebox.showerror("Tab 3", "Tab 3 load hoy ni. Details: Documents/AI Video Editor/tab3_error.log")
             elif n == 4 and self.tab4 is None:
                 messagebox.showerror("Tab 4", "Tab 4 load hoy ni. Details: Documents/AI Video Editor/tab4_error.log")
@@ -31988,6 +33900,9 @@ class App(_Base):
         elif old == 4:
             self.tab4.deactivate()
             self.tab4.pack_forget()
+        elif old == 5:
+            self.tab5.deactivate()
+            self.tab5.pack_forget()
         if n == 2:
             self.tab2.pack(fill="both", expand=True, before=self.statusbar)
             self.active_tab = 2
@@ -32000,6 +33915,10 @@ class App(_Base):
             self.tab4.pack(fill="both", expand=True, before=self.statusbar)
             self.active_tab = 4
             self.tab4.activate()
+        elif n == 5:
+            self.tab5.pack(fill="both", expand=True, before=self.statusbar)
+            self.active_tab = 5
+            self.tab5.activate()
         else:
             self.body.pack(fill="both", expand=True, before=self.statusbar)
             self.active_tab = 1
@@ -32037,7 +33956,8 @@ class App(_Base):
         mb.pack(side="left", padx=3)
         self.save_lbl = mklabel(t, "", 9, MUTED, bg=SIDE)
         self.save_lbl.pack(side="left", padx=10)
-        mkbtn(t, "Export ▶", lambda: self.show("export"), "primary", pady=6, padx=18).pack(side="right", padx=16)
+        self.remote_btn = mkbtn(t, "📡", lambda: self.show_tab(5), "primary", pady=6, padx=18)   # "remote" button — nam dekhay na, shudhu icon
+        self.remote_btn.pack(side="right", padx=16)
         self.theme_btn = mkbtn(t, "◐", self.toggle_theme, "ghost", pady=4, padx=11)
         self.theme_btn.pack(side="right", padx=2)
         self.upd_btn = mkbtn(t, "⬆ Update", self.do_update, "primary", pady=4, padx=11)
@@ -35367,6 +37287,11 @@ class App(_Base):
     # run
 
     def write_log(self, text, tag=None):
+        try:
+            if getattr(self, "rc", None) is not None:
+                self.rc.push_log(1, text, tag or "info")             # remote log hook (non-blocking)
+        except Exception:
+            pass
         self.log.configure(state="normal")
         self.log.insert("end", text, tag)
         self.log.see("end")
@@ -35576,6 +37501,13 @@ class App(_Base):
                 return
         self._avp_pause()
         try:
+            if getattr(self, "tab5", None) is not None:
+                self.tab5.shutdown()
+            if getattr(self, "rc", None) is not None:
+                self.rc.shutdown()                                   # remote bridge thread shundor bhabe bondho
+        except Exception:
+            pass
+        try:
             self.tab2.shutdown()
             if self.tab3 is not None:
                 self.tab3.shutdown()
@@ -35630,6 +37562,11 @@ class App(_Base):
                         else:
                             media += r
                             linked += l
+                for f_ in debug_cache_files():                    # debug screenshot/log o cache
+                    try:
+                        cache += os.path.getsize(f_)
+                    except OSError:
+                        pass
                 tools = dir_size(TOOLS) if os.path.isdir(TOOLS) else 0
                 self.q.put(("usage", {"media": media, "cache": cache, "tools": tools, "linked": linked}))
             except Exception:
@@ -35651,7 +37588,7 @@ class App(_Base):
         messagebox.showinfo(
             "Disk space",
             f"Project files (script/audio/clips…):  {human(u.get('media', 0))}\n"
-            f"Cache (temp, downloads, thumbnails):  {human(u.get('cache', 0))}\n"
+            f"Cache (temp, downloads, thumbnails, debug):  {human(u.get('cache', 0))}\n"
             f"Tools (FFmpeg):  {human(u.get('tools', 0))}\n"
             f"──────────────\n"
             f"Total:  {human(u.get('media', 0) + u.get('cache', 0) + u.get('tools', 0))}\n\n"
@@ -35666,7 +37603,7 @@ class App(_Base):
         if not messagebox.askyesno(
                 "Clear cache",
                 f"Cache {human(size)} muchhe felbo?\n\n"
-                "(temp files, downloaded stock footage, thumbnails — sob project er.)\n"
+                "(temp files, downloaded stock footage, thumbnails + protita tab er debug screenshot/log.)\n"
                 "Tomar script / audio / SRT / clips / settings kichu muchbe na."):
             return
         projs = [p for _, p in self.project_list()]
@@ -35677,6 +37614,11 @@ class App(_Base):
                     fp = os.path.join(p, d)
                     if os.path.isdir(fp):
                         rm_tree(fp)
+            for f_ in debug_cache_files():                    # protita tab er debug file
+                try:
+                    os.remove(f_)
+                except Exception:
+                    pass
             self.q.put(("cleaned", size))
         threading.Thread(target=work, daemon=True).start()
 
@@ -39684,9 +41626,9 @@ class VoiceRunner:
         leftovers = []                                  # je part gulo porer account e generate hobe (order e)
         cur = text
         self.log("  script paste")
-        self._paste_script(page, ta, cur)
-        credits = self._prep_split(page)
-        while limit and credits and credits > limit:
+        mode = self._paste_script(page, ta, cur)       # "popup" (Split & Generate dialog) ba "block" (popup ashe nai)
+        credits = self._prep_split(page) if mode == "popup" else None
+        while mode == "popup" and limit and credits and credits > limit:
             halves = split_script_half(cur)
             if not halves:
                 self.log(f"  {credits} credits (limit {limit}) kintu ekta-i line — vag kora gelo na, ei vabei cholbe")
@@ -39700,17 +41642,25 @@ class VoiceRunner:
             self._cancel_split_dialog(page)
             ta = self.find_editor(page)
             self._clear_editor(page, ta)
-            self._paste_script(page, ta, cur)
-            credits = self._prep_split(page)
+            mode = self._paste_script(page, ta, cur)
+            credits = self._prep_split(page) if mode == "popup" else None
         if bangla:
             self._apply_bangla_style(page)              # paste er por-o style text ta bangla ache kina abar dekho
-        split_btn = self._split_btn(page)
-        try:
-            lbl = (split_btn.inner_text(timeout=3000) or "").strip()
-        except Exception:
-            lbl = ""
-        split_btn.click()
-        self.log(f"  {lbl.splitlines()[0] if lbl else 'Split & Generate'}")
+        if mode == "block" and self._vis(self._split_btn(page)):
+            self.log("  popup deri te ashlo — Split & Generate e jachhi")
+            mode = "popup"
+            self._prep_split(page)
+        if mode == "popup":
+            split_btn = self._split_btn(page)
+            try:
+                lbl = (split_btn.inner_text(timeout=3000) or "").strip()
+            except Exception:
+                lbl = ""
+            split_btn.click()
+            self.log(f"  {lbl.splitlines()[0] if lbl else 'Split & Generate'}")
+        else:
+            self.log("  popup ashe nai — 'Regenerate block' e click kore generate korchi")
+            self._regen_blocks_first(page)
         self.wait_generation(page)
         self.export_and_download(page, out_mp3)
         return leftovers
@@ -39763,17 +41713,81 @@ class VoiceRunner:
         # button kokhono "Split & Generate (206 credits)", kokhono shudhu "Split"
         return page.get_by_role("button", name=re.compile(r"^\s*Split\s*(&\s*Generate.*)?$", re.I)).first
 
-    def _paste_script(self, page, ta, text):
+    @staticmethod
+    def _vis(loc):
+        try:
+            return loc.is_visible()
+        except Exception:
+            return False
+
+    def _block_ui_visible(self, page):
+        """Popup chhara script block e boshe geche kina (Add Pause / New Block / 'N / 2000' counter)."""
+        for mk in (lambda: page.get_by_role("button", name=re.compile(r"^\s*Add Pause\s*$", re.I)).first,
+                   lambda: page.get_by_text(re.compile(r"^\s*New Block\s*$", re.I)).first,
+                   lambda: page.get_by_text(re.compile(r"^\s*[\d,]+\s*/\s*[\d,]{4,6}\s*$")).first):
+            try:
+                if self._vis(mk()):
+                    return True
+            except Exception:
+                pass
+        return False
+
+    def _wait_paste_mode(self, page, secs=20, grace=6):
+        """Paste er por: 'popup' = Split dialog elo, 'block' = popup elo na (block toiri hoyeche), None = kichui dekha jayni.
+        Block UI dekhleo 'grace' second popup er jonno opekkha kore (popup deri te ashte pare)."""
         split_btn = self._split_btn(page)
+        t0 = time.time()
+        block_since = None
+        while time.time() - t0 < secs:
+            self.check_stop()
+            if self._vis(split_btn):
+                return "popup"
+            if self._block_ui_visible(page):
+                if block_since is None:
+                    block_since = time.time()
+                elif time.time() - block_since >= grace:
+                    return "block"
+            else:
+                block_since = None
+            page.wait_for_timeout(500)
+        if self._vis(split_btn):
+            return "popup"
+        return "block" if block_since is not None else None
+
+    def _paste_script(self, page, ta, text):
+        """Script paste kore mode return kore: "popup" ba "block"."""
         ta.click()
+        mode = None
         try:
             page.evaluate("t => navigator.clipboard.writeText(t)", text)
             page.keyboard.press("Control+V")
-            split_btn.wait_for(timeout=12000)
+            mode = self._wait_paste_mode(page)
+        except VoiceStopped:
+            raise
         except Exception:
+            mode = None
+        if mode is None:
             ta.click()
             ta.fill(text)
-            split_btn.wait_for(timeout=15000)
+            mode = self._wait_paste_mode(page, 25)
+        if mode is None:
+            raise RuntimeError("Script paste er por Split popup ba block kichui dekha gelo na")
+        self.log(f"  paste mode: {'Split popup ashlo' if mode == 'popup' else 'popup ashe nai (block mode)'}")
+        return mode
+
+    def _regen_blocks_first(self, page):
+        """Popup na ashle: block er play/'Regenerate block' button e click kore generate shuru."""
+        n = 0
+        for attempt in range(4):
+            self.check_stop()
+            self._check_credit(page)
+            n = self.regen_missing(page)
+            if n > 0:
+                self.log(f"  {n} ta block e 'Regenerate block' click holo")
+                return n
+            self.log(f"  'Regenerate block' button paoa jayni, abar chesta ({attempt + 1}/4)")
+            self.sleep(2000, page)
+        raise RuntimeError("'Regenerate block' button e click kora gelo na")
 
     def _clear_editor(self, page, ta):
         for _ in range(2):
