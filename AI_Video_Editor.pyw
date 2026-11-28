@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.4.6"
+APP_VERSION = "3.4.7"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -32878,6 +32878,7 @@ class RemoteUIMirror:
         self.last = {}
         self.t0 = 0.0
         self.resend = True
+        self.edit = False           # EDIT MODE: phone theke text/nam/add/delete (phone er "Edit Mode" button)
 
     # ───── registry helpers ─────
     @staticmethod
@@ -32914,6 +32915,56 @@ class RemoteUIMirror:
         txt = b["txt"]
         txt.delete("1.0", "end")
         txt.insert("1.0", v)                       # <<Modified>> -> ager mod() chole (save + count + sentence box)
+
+    # ===== EDIT MODE helpers =====
+    @staticmethod
+    def _wset(w, n):
+        """Text widget setter (Edit Mode). Phone e shudhu prothom n char dekhay — pura text boro hole reject kore (kete jeno na jay)."""
+        def f(v):
+            if len(w.get("1.0", "end-1c")) > n:
+                raise ValueError("Text onek boro — PC te edit koro")
+            w.delete("1.0", "end")
+            w.insert("1.0", v)                      # <<Modified>> -> ager mod() chole (save + count)
+        return f
+
+    @staticmethod
+    def _vset(var):
+        def f(v):
+            var.set(v)                              # trace_add -> save
+        return f
+
+    def _after_sel(self, cid, var, save=None):
+        """'Sob kaj shesh hole' (Kichu na / PC Shutdown / PC Sleep) — Edit Mode e phone theke select kora jay."""
+        def f(v):
+            var.set(v)
+            if save:
+                save()
+        e = self._e(cid, "select", "After finish", lambda: var.get(), set=f, opts=list(VOICE_AFTER_LABELS.values()))
+        e["edit"] = True
+        return e
+
+    def _edbtn(self, cid, label, fn, group=""):
+        """Edit Mode on thakle-i cholbe emon button (add / delete)."""
+        e = self._e(cid, "button", label, group=group, click=fn, lock=True)
+        e["edit"] = True
+        return e
+
+    @staticmethod
+    def _auto_yes(fn):
+        """Phone e confirm hoyei geche — PC er messagebox jeno UI atkay na dey."""
+        def run():
+            import tkinter.messagebox as mb
+            names = ("askyesno", "askokcancel", "showinfo", "showwarning", "showerror")
+            old = {k: getattr(mb, k) for k in names}
+            mb.askyesno = lambda *a, **k: True
+            mb.askokcancel = lambda *a, **k: True
+            mb.showinfo = mb.showwarning = mb.showerror = lambda *a, **k: None
+            try:
+                fn()
+            finally:
+                for k, v in old.items():
+                    setattr(mb, k, v)
+        return run
 
     @staticmethod
     def _set_lang(b, v, changed):
@@ -32991,7 +33042,8 @@ class RemoteUIMirror:
                 Q = f"b{self._rid(b)}_"
                 g = str(b["rid"])
                 out += [
-                    E(P + Q + "name", "text", "Name", lambda b=b: b["name"].get(), group=g),
+                    E(P + Q + "name", "text", "Name", lambda b=b: b["name"].get(), group=g,
+                      set=self._vset(b["name"]), lock=True),
                     val(Q + "color", lambda b=b: FLOW_COLORS[b["color"] % len(FLOW_COLORS)], g),
                     E(P + Q + "av", "select", "Avatar", lambda b=b: self._av_label(t, b), group=g,
                       set=lambda v, b=b: self._set_av(t, b, v), opts=self._av_opts(t), lock=True),
@@ -33000,16 +33052,21 @@ class RemoteUIMirror:
                     val(Q + "cnt", lambda b=b: b["cnt"].cget("text"), g),
                     val(Q + "sum", lambda b=b: b["sum"].cget("text"), g),
                     val(Q + "chips", lambda b=b: self._t4_chips(b), g),
-                    E(P + Q + "text", "textarea", "Script", lambda b=b, n=per: b["txt"].get("1.0", "end-1c")[:n], group=g, ro=True),
+                    E(P + Q + "text", "textarea", "Script", lambda b=b, n=per: b["txt"].get("1.0", "end-1c")[:n], group=g,
+                      set=self._wset(b["txt"], per), lock=True),
                     E(P + Q + "top", "button", "Top", group=g, click=lambda b=b: t._move_top(b), lock=True),
+                    self._edbtn(P + Q + "del", "Delete", lambda b=b: self._auto_yes(lambda: t._delete_script(b))(), g),
                 ]
         elif sec == "avatar":
             out.append(val("cnt", lambda: t.av_cnt.cget("text")))
+            out.append(self._edbtn(P + "add", "Add avatar", lambda: t._add_avatar()))
             for b in list(t.avatars):
                 Q = f"a{self._rid(b)}_"
                 g = str(b["rid"])
                 out += [
-                    E(P + Q + "name", "text", "Avatar name", lambda b=b: b["name"].get(), group=g),
+                    E(P + Q + "name", "text", "Avatar name", lambda b=b: b["name"].get(), group=g,
+                      set=self._vset(b["name"]), lock=True),
+                    self._edbtn(P + Q + "del", "Delete", lambda b=b: self._auto_yes(lambda: t._delete_avatar(b))(), g),
                     val(Q + "color", lambda b=b: FLOW_COLORS[b["color"] % len(FLOW_COLORS)], g),
                     val(Q + "file", lambda b=b: os.path.basename(b.get("file") or ""), g),
                 ]
@@ -33021,12 +33078,15 @@ class RemoteUIMirror:
                 Q = f"p{self._rid(b)}_"
                 g = str(b["rid"])
                 out += [
-                    E(P + Q + "name", "text", "Name", lambda b=b: b["name"].get(), group=g),
+                    E(P + Q + "name", "text", "Name", lambda b=b: b["name"].get(), group=g,
+                      set=self._vset(b["name"]), lock=True),
                     val(Q + "color", lambda b=b: FLOW_COLORS[b["color"] % len(FLOW_COLORS)], g),
                     E(P + Q + "lang", "select", "Language", lambda b=b: b["lang"].get(), group=g,
                       set=lambda v, b=b: self._set_lang(b, v, t._pr_changed), opts=list(FLOW_LANGS), lock=True),
                     val(Q + "cnt", lambda b=b: b["cnt"].cget("text"), g),
-                    E(P + Q + "text", "textarea", "Prompt", lambda b=b, n=per: b["txt"].get("1.0", "end-1c")[:n], group=g, ro=True),
+                    E(P + Q + "text", "textarea", "Prompt", lambda b=b, n=per: b["txt"].get("1.0", "end-1c")[:n], group=g,
+                      set=self._wset(b["txt"], per), lock=True),
+                    self._edbtn(P + Q + "del", "Delete", lambda b=b: self._auto_yes(lambda: t._delete_prompt(b))(), g),
                 ]
         elif sec == "setting":
             labels = [l for _, l in FLOW_RATIOS]
@@ -33155,9 +33215,10 @@ class RemoteUIMirror:
         def flag(tail, fn):
             return val(tail, lambda: "1" if fn() else "0")
 
-        def area(tail, w, limit=None):
+        def area(tail, w, limit=None, ed=False):
             n = limit or self.TEXT_MAX
-            return E(P + tail, "textarea", tail, lambda: w.get("1.0", "end-1c")[:n], ro=True)
+            return E(P + tail, "textarea", tail, lambda: w.get("1.0", "end-1c")[:n],
+                     set=self._wset(w, n) if ed else None, ro=not ed, lock=ed)
 
         out = [val("v", lambda: "5")]               # web page ei diye bojhe PC update hoyeche
         if sec == "start":
@@ -33180,7 +33241,7 @@ class RemoteUIMirror:
                   set=lambda v: set_n(t.thr_var, 1, 15, v), opts=[str(i) for i in range(1, 16)], lock=True),
                 E(P + "chkthr", "select", "Check threads", lambda: str(t.chk_thr_var.get()),
                   set=lambda v: set_n(t.chk_thr_var, 1, 5, v), opts=[str(i) for i in range(1, 6)], lock=True),
-                val("after", lambda: t.start_after.get()),
+                self._after_sel(P + "after", t.start_after),
                 flag("canstart", lambda: str(t.start_btn.cget("state")) != "disabled"),
                 flag("canstop", lambda: str(t.stop_btn.cget("state")) != "disabled"),
                 val("stoptxt", lambda: t.stop_btn.cget("text")),
@@ -33201,7 +33262,8 @@ class RemoteUIMirror:
                 t._check_box(b)
             out += [val("cnt", lambda: t.cnt_lbl.cget("text")),
                     val("out", lambda: t.out_lbl.cget("text")),
-                    flag("busy", lambda: t._chk_busy or t._hub is not None)]
+                    flag("busy", lambda: t._chk_busy or t._hub is not None),
+                    self._edbtn(P + "add", "Add prompt box", lambda: t._add_box())]
             per = max(500, min(self.TEXT_MAX, self.T3_TEXT_BUDGET // max(1, len(t.boxes))))
             for b in list(t.boxes):
                 Q = f"b{b['id']}_"                 # box er sthayi id (order bodlaleo bhul box e click jabe na)
@@ -33209,14 +33271,16 @@ class RemoteUIMirror:
                 out += [
                     E(P + Q + "sel", "toggle", "Run", lambda b=b: bool(b["sel"].get()), group=g,
                       set=lambda v, b=b: b["sel"].set(bool(v)), lock=True),
-                    E(P + Q + "name", "text", "Name", lambda b=b: b["name"].get(), group=g),
+                    E(P + Q + "name", "text", "Name", lambda b=b: b["name"].get(), group=g,
+                      set=self._vset(b["name"]), lock=True),
                     val(Q + "color", lambda b=b: t.BOX_COLORS[b["color"]], g),
                     val(Q + "cnt", lambda b=b: b["cnt"].cget("text"), g),
                     val(Q + "sum", lambda b=b: b["sum"].cget("text"), g),
                     val(Q + "chips", lambda b=b: self._t3_chips(t, b), g),
                     val(Q + "chklbl", lambda b=b: b["chk_lbl"].cget("text"), g),
-                    area(Q + "text", b["txt"], per),
+                    area(Q + "text", b["txt"], per, ed=True),
                     E(P + Q + "top", "button", "Top", group=g, click=lambda b=b: t._move_top(b)),
+                    self._edbtn(P + Q + "del", "Delete", lambda b=b: self._auto_yes(lambda: t._delete_box(b))(), g),
                     E(P + Q + "check", "button", "Check animations", group=g, click=lambda b=b: check(b), lock=True),
                 ]
         elif sec == "chrome":
@@ -33231,7 +33295,7 @@ class RemoteUIMirror:
                         val(f"c{j}_dir", lambda pr=pr: pr["dir"]),
                         val(f"c{j}_lim", lim)]
         elif sec == "prompt":
-            out += [area("main", t.prompt_txt), area("fix", t.fix_txt)]
+            out += [area("main", t.prompt_txt, ed=True), area("fix", t.fix_txt, ed=True)]
         elif sec == "anim3d":
             def set_parts(v):
                 n = int(float(v))
@@ -33275,11 +33339,11 @@ class RemoteUIMirror:
                   set=lambda v: t.d3_norender.set(bool(v)), lock=True),
                 E(P + "calm", "toggle", "Shake kom (calm)", lambda: bool(t.d3_calm.get()),
                   set=lambda v: t.d3_calm.set(bool(v)), lock=True),
-                val("after", lambda: t.d3_after.get()),
+                self._after_sel(P + "after", t.d3_after),
                 E(P + "skill", "text", "Claude skill nam", lambda: str(t.d3_skill_name.get())),
-                area("script", t.d3_script_txt),
-                area("srt", t.d3_srt_txt),
-                area("prompt", t.d3_prompt),
+                area("script", t.d3_script_txt, ed=True),
+                area("srt", t.d3_srt_txt, ed=True),
+                area("prompt", t.d3_prompt, ed=True),
                 val("scriptp", lambda: t.d3_script_lbl.cget("text")),
                 val("srtp", lambda: t.d3_srt_lbl.cget("text")),
                 val("audio", lambda: t.d3_audio_lbl.cget("text")),
@@ -33295,10 +33359,276 @@ class RemoteUIMirror:
     # ===== REMOTE v5 T3 END =====
 
     # ───── Tab 1 ─────
+    # ===== REMOTE v7 T1A BEGIN =====
+    # ───── Tab 1 (Script / Audio / SRT / Clips) : web page app er moto sajay, tai ekhane shudhu data pathai ─────
+    T1_ROWS_MAX = 400                # clips section e max koyta sentence row (1 row = 2 control, section cap 1000)
+
+    def _t1_clips_data(self, a):
+        """Sentence + clip list. Script text widget theke (disk e na), clip folder ~3s cache kore scan."""
+        proj = a.proj or ""
+        if not proj:
+            return [], {}, set()
+        sents = [l.strip() for l in a.script_txt.get("1.0", "end-1c").splitlines() if l.strip() and l.strip() != "---"]
+        clips = self._t3_cached("t1clips:" + proj, lambda: scan_clips(os.path.join(proj, "clips")), 3.0) or {}
+        cov = set()
+        try:
+            if a.mode.get() == 2:
+                cfg = cfg_read(proj)
+                cov = covered_by_avatar(len(sents), int(cfg.get("AVATAR_SHOW_FOR", "2") or 2),
+                                        int(cfg.get("AVATAR_SHOW_EVERY", "6") or 6))
+        except Exception:
+            cov = set()
+        return sents, clips, cov
+
+    def _t1a(self, a, sec):
+        E = self._e
+        P = f"t1.{sec}."
+        g = self._g
+
+        def val(tail, fn, group=""):
+            return self._val(P, tail, fn, group)
+
+        def flag(tail, w):
+            return val(tail, lambda: "1" if str(w.cget("state")) != "disabled" else "0")
+
+        def big(tail, w, ed=False):
+            """Boro text — max TEXT_MAX char; kete dile 'cut' flag e 1."""
+            return [E(P + tail, "textarea", tail, lambda: w.get("1.0", "end-1c")[:self.TEXT_MAX],
+                      set=self._wset(w, self.TEXT_MAX) if ed else None, ro=not ed, lock=ed),
+                    val(tail + "cut", lambda: "1" if len(w.get("1.0", "end-1c")) > self.TEXT_MAX else "0")]
+
+        out = [val("v", lambda: "7")]
+        if sec == "script":
+            out += [val("proj", lambda: os.path.basename(a.proj or "") or "(none)"),
+                    val("count", lambda: a.script_count.cget("text"))]
+            out += big("text", a.script_txt, ed=True)
+        elif sec == "audio":
+            out += [val("name", lambda: a.audio_name.cget("text")),
+                    val("info", lambda: a.audio_info.cget("text")),
+                    flag("has", a.audio_play)]
+        elif sec == "srt":
+            out += [val("info", lambda: a.srt_info.cget("text")),
+                    val("state", lambda: a.srt_state.cget("text"))]
+            out += big("text", a.srt_txt)
+        elif sec == "clips":
+            out += [val("banner", lambda: a.clips_banner.cget("text")),
+                    val("bancol", lambda: a.clips_banner.cget("fg")),
+                    E(P + "fit", "toggle", "Fit clips", lambda: str(a.fit_var.get()) == "1",
+                      set=lambda v: a.fit_var.set("1" if v else "0"), lock=True)]
+            sents, clips, cov = self._t1_clips_data(a)
+            out.append(val("total", lambda: str(len(sents))))
+            out.append(val("more", lambda: str(max(0, len(sents) - self.T1_ROWS_MAX))))
+            for i, s in enumerate(sents[:self.T1_ROWS_MAX], 1):
+                txt = s if len(s) < 130 else s[:127] + "\u2026"
+                items = [("v" if os.path.splitext(p)[1].lower() in VIDEO_EXTS else "i") + ":" + os.path.basename(p)[:18]
+                         for _, p in clips.get(i, [])]
+                code = ("@" if (i - 1) in cov else "-") + "|".join(items)
+                out += [val(f"r{i}_t", lambda txt=txt: txt),
+                        val(f"r{i}_c", lambda code=code: code)]
+        return out
+    # ===== REMOTE v7 T1A END =====
+
+    # ===== REMOTE v8 T1B BEGIN =====
+    # ───── Tab 1 (Avatar+Subs / Settings / Export / Voice+SRT) : web page app er moto sajay, tai ekhane shudhu data pathai ─────
+    # Phone e KOKHONO jabe na: API key (Pexels/Pixabay shudhu "saved / empty"), Voice accounts (email), extension id.
+    T1_VOICE_ROWS = 80
+
+    @staticmethod
+    def _t1_tail(w, lines=300, n=8000):
+        """Text widget er shesh kichu line (log er jonno) — pura log na pathiye."""
+        try:
+            return w.get("end-%dl linestart" % lines, "end-1c")[-n:]
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _t1_voice_rows(a):
+        out = []
+        base = VOICE_OUTPUT
+        if not os.path.isdir(base):
+            return ""
+        live = getattr(a, "_voice_live", {}) or {}
+        items = []
+        for d in os.listdir(base):
+            fp = os.path.join(base, d)
+            if os.path.isdir(fp):
+                try:
+                    items.append((os.path.getctime(fp), d, fp))
+                except OSError:
+                    pass
+        items.sort(reverse=True)
+        for ts, d, fp in items[:RemoteUIMirror.T1_VOICE_ROWS]:
+            try:
+                names = [x.lower() for x in os.listdir(fp)]
+            except OSError:
+                names = []
+            mp3 = "m" if any(x.endswith(".mp3") for x in names) else "-"
+            srt = "s" if any(x.endswith(".srt") for x in names) else "-"
+            st = str((live.get(d) or {}).get("state", ""))[:6]
+            when = time.strftime("%d %b %H:%M", time.localtime(ts))
+            out.append("\t".join([d.replace("\t", " ").replace("\n", " ")[:60], when, mp3, srt, st]))
+        return "\n".join(out)
+
+    def _t1b(self, a, sec):
+        E = self._e
+        P = f"t1.{sec}."
+        g = self._g
+
+        def val(tail, fn, group=""):
+            return self._val(P, tail, fn, group)
+
+        def flag(tail, w):
+            return val(tail, lambda: "1" if str(w.cget("state")) != "disabled" else "0")
+
+        def big(tail, w):
+            return [E(P + tail, "textarea", tail, lambda: w.get("1.0", "end-1c")[:self.TEXT_MAX], ro=True),
+                    val(tail + "cut", lambda: "1" if len(w.get("1.0", "end-1c")) > self.TEXT_MAX else "0")]
+
+        out = [val("v", lambda: "8")]
+        if sec == "avatar":
+            # shudhu dekha — Avatar + Subtitle er shob value (kono path / key nei)
+            for k, v in list(a.avv.items()):
+                out.append(E(self._id(P, "a_" + k), "label", k, lambda v=v: str(v.get()), group="Avatar"))
+            out.append(E(P + "a_for", "label", "AV_SHOW_FOR", lambda: str(a.av_for.get()), group="Avatar"))
+            out.append(E(P + "a_every", "label", "AV_SHOW_EVERY", lambda: str(a.av_every.get()), group="Avatar"))
+            for k, v in list(a.subv.items()):
+                out.append(E(self._id(P, "s_" + k), "label", k, lambda v=v: str(v.get()), group="Subtitle"))
+        elif sec == "settings":
+            RATIOS = ["16:9", "9:16", "1:1", "4:3"]
+
+            def ratio_set(v):
+                if v not in RATIOS:
+                    raise ValueError("ratio thik na")
+                a.sv["OUTPUT_RATIO"].set(v)          # trace -> resolution + auto-save, PC er moto-i
+
+            def res_opts():
+                lst = list(a.RES_LIST.get(a.sv["OUTPUT_RATIO"].get().strip(), []))
+                cur = a.sv["OUTPUT_RESOLUTION"].get().strip()
+                if cur and cur not in lst:
+                    lst.append(cur)
+                return lst
+
+            def res_set(v):
+                if not re.fullmatch(r"\d+x\d+", v or ""):
+                    raise ValueError("resolution thik na")
+                a.sv["OUTPUT_RESOLUTION"].set(v)
+
+            def vol_set(v):
+                n = int(round(float(v) / 5.0) * 5)
+                if not 10 <= n <= 400:
+                    raise ValueError("volume 10-400")
+                a.vol_pct.set(n)
+                a._vol_changed()
+
+            def trans_set(v):
+                n = int(round(float(v)))
+                if not 0 <= n <= 20:
+                    raise ValueError("transition 0-20")
+                a.sv["TRANSITION_SPEED"].set(str(n))
+
+            def enc_set(v):
+                if v not in ("auto", "gpu", "cpu"):
+                    raise ValueError("encoder thik na")
+                a.sv["ENCODER"].set(v)
+
+            cur_r = g(lambda: a.sv["OUTPUT_RATIO"].get().strip(), "")
+            out += [
+                # Appearance — shudhu dekha (theme bodlale PC er pura UI recolor hoy, tai phone theke na)
+                val("themes", lambda: ";".join(f"{n}|{t['BG']}|{t['SIDE']}|{t['PANEL']}" for n, t in THEMES.items())),
+                val("accents", lambda: ";".join(f"{n}|{c}" for n, c in ACCENTS)),
+                val("theme", lambda: THEME_NAME),
+                val("accent", lambda: ACCENT_RAW),
+                val("anim", lambda: "1" if ANIM_ON else "0"),
+                E(P + "ratio", "select", "Ratio", lambda: a.sv["OUTPUT_RATIO"].get().strip(), set=ratio_set,
+                  opts=RATIOS + ([cur_r] if cur_r and cur_r not in RATIOS else []), lock=True),
+                E(P + "res", "select", "Resolution", lambda: a.sv["OUTPUT_RESOLUTION"].get().strip(), set=res_set,
+                  opts=g(res_opts, []), lock=True),
+                E(P + "vol", "slider", "Voiceover volume", lambda: int(a.vol_pct.get()), set=vol_set, lock=True),
+                E(P + "trans", "slider", "Transition speed", lambda: int(float(a.sv["TRANSITION_SPEED"].get() or 0)),
+                  set=trans_set, lock=True),
+                E(P + "enc", "select", "Encoder", lambda: a.sv["ENCODER"].get().strip() or "auto", set=enc_set,
+                  opts=["auto", "gpu", "cpu"], lock=True),
+                val("preset", lambda: a.sv["PRESET"].get().strip()),
+                val("quality", lambda: a.sv["QUALITY"].get().strip()),
+                # API key KOKHONO na — shudhu ache kina (1/0)
+                val("pex", lambda: "1" if a.sv["PEXELS_API_KEY"].get().strip() else "0"),
+                val("pix", lambda: "1" if a.sv["PIXABAY_API_KEY"].get().strip() else "0"),
+                E(P + "savedq", "toggle", "Saved queries.json use koro", lambda: str(a.sv["USE_SAVED_QUERIES"].get()) == "1",
+                  set=lambda v: a.sv["USE_SAVED_QUERIES"].set("1" if v else "0"), lock=True),
+            ]
+        elif sec == "export":
+            MODES = ["1 \u00b7 Normal", "2 \u00b7 Avatar", "3 \u00b7 Avatar Overlay"]
+
+            def mode_set(v):
+                if v not in MODES:
+                    raise ValueError("mode thik na")
+                a.mode.set(int(v[0]))
+                a.refresh_export()
+
+            def chk_rows():
+                rows = []
+                for k, w in list(a.chk.items()):
+                    fg = str(w.cget("fg")).lower()
+                    code = "g" if fg == str(OK).lower() else ("b" if fg == str(BAD).lower() else "m")
+                    rows.append("\t".join([str(k), str(w.cget("text")).replace("\t", " ").replace("\n", " "), code]))
+                return "\n".join(rows)
+
+            out += [
+                val("status", lambda: a.state_lbl.cget("text")),
+                val("stcol", lambda: a.state_lbl.cget("fg")),
+                E(P + "prog", "progress", "Progress", lambda: round(float(a.pbar["value"]), 1)),
+                val("chk", chk_rows),
+                E(P + "mode", "select", "Mode", lambda: MODES[max(1, min(3, int(a.mode.get()))) - 1], set=mode_set,
+                  opts=MODES, lock=True),
+                val("dir", lambda: str(a.out_dir.get()) or "(project folder)"),
+                val("fname", lambda: str(a.out_name.get())),
+                val("hint", lambda: a.out_hint.cget("text")),
+                flag("canstart", a.start_btn), flag("canstop", a.stop_btn),
+                E(P + "start", "button", "START", click=lambda: self._act("start", 1)),
+                E(P + "stop", "button", "STOP", click=lambda: self._act("stop", 1)),
+            ]
+        elif sec == "voice":
+            if not hasattr(a, "voice_log"):
+                return out
+            keys = ["split_mode", "thread_mode", "threads", "vpn_provider", "vpn_locations", "urban_locations",
+                    "max_vpn_tries", "vpn_disconnect_after", "vpn_load_wait_sec", "max_account_tries",
+                    "split_credit_limit", "gen_timeout_min", "export_timeout_min", "convert_timeout_min",
+                    "zamzar_check_sec", "gemini_enabled", "gemini_timeout_min", "gemini_tries", "after_action",
+                    "after_delay_min"]                              # ext_id / accounts / email kokhono na
+            out += [
+                val("status", lambda: a.voice_status.cget("text")),
+                val("stcol", lambda: a.voice_status.cget("fg")),
+                val("active", lambda: a.voice_active_lbl.cget("text")),
+                val("running", lambda: "1" if a._voice_main_running else "0"),
+                val("hidetxt", lambda: a.voice_hide_btn.cget("text")),
+                self._after_sel(P + "after", a._voice_after_var, lambda: a.voice_save_settings(True)),
+                val("res", lambda: self._t3_cached("t1vres", lambda: self._t1_voice_rows(a), 2.0)),
+                val("log", lambda: self._t1_tail(a.voice_log)),
+                val("queue", lambda: self._t3_cached(
+                    "t1vq", lambda: "\n".join(sorted((os.path.splitext(x)[0] for x in os.listdir(VOICE_SCRIPTS)
+                                                      if x.lower().endswith(".txt")), key=natural_key)), 3.0)),
+                val("cur", lambda: a._voice_cur_script or ""),
+                val("sname", lambda: a.voice_sname.get()),
+                val("svoice", lambda: a.voice_svoice.get()),
+                val("sbangla", lambda: "1" if a.voice_sbangla.get() == "1" else "0"),
+                val("acn", lambda: str(len([l for l in a.voice_atext.get("1.0", "end-1c").splitlines() if l.strip()]))),
+            ]
+            out += big("rawtext", a.voice_stext) + big("lbtext", a.voice_ltext) + big("prompt", a.voice_ptext)
+            vv = getattr(a, "voice_vars", {}) or {}
+            for k in keys:
+                if k in vv:
+                    out.append(E(self._id(P, "s_" + k), "label", k, lambda v=vv[k]: str(v.get()), group="Settings"))
+        return out
+    # ===== REMOTE v8 T1B END =====
+
     def _t1(self, a, sec):
         E = self._e
         P = f"t1.{sec}."
         out = []
+        if sec in ("script", "audio", "srt", "clips"):
+            return self._t1a(a, sec)
+        if sec in ("avatar", "settings", "export", "voice"):
+            return self._t1b(a, sec)
         SENS = re.compile(r"KEY|TOKEN|PASS|SECRET|COOKIE|AUTH", re.I)
         if sec == "script":
             out += [E(P + "proj", "label", "Project", lambda: os.path.basename(a.proj or "") or "(none)", group="Script"),
@@ -33365,7 +33695,8 @@ class RemoteUIMirror:
                            lambda: "Ei tab/section er mirror toiri hoy ni \u2014 Dashboard (START/STOP/screenshot) use koro.")]
         for e in out:
             if e["type"] in ("text", "textarea"):
-                e["ro"] = True                       # REMOTE v4: script / prompt / name phone theke bodlano jabe na
+                if not self.edit or e.get("set") is None:
+                    e["ro"] = True                   # Edit Mode off hole (ba setter na thakle) phone theke bodlano jabe na
         return out
 
     # ───── phone theke command ─────
@@ -33399,6 +33730,11 @@ class RemoteUIMirror:
                 self.resend = True
                 self.tick(force=True)
                 return
+            if op == "edit":
+                self.edit = (d.get("value") is True) and bool(rc.cfg["enabled"])
+                self.resend = True
+                self.tick(force=True)
+                return rc._reply(cid, tab, "ui_edit", True, "Edit Mode ON" if self.edit else "Edit Mode OFF")
             if op not in ("set", "click"):
                 return rc._reply(cid, tab, "ui_op", False, "Invalid command")
             ctl = str(d.get("ctl", ""))
@@ -33415,6 +33751,8 @@ class RemoteUIMirror:
             e = {x["id"]: x for x in self.build(tab, sec)}.get(ctl)
             if e is None:
                 return rc._reply(cid, tab, "ui_" + op, False, "Control paoa jay ni (list bodle geche) — abar kholo")
+            if e.get("edit") and not self.edit:
+                return rc._reply(cid, tab, "ui_" + op, False, "Age phone e Edit Mode on koro")
             if e.get("ro"):
                 return rc._reply(cid, tab, "ui_" + op, False, "Text phone theke bodlano jabe na (shudhu dekha jabe)" if e["type"] in ("text", "textarea") else "Eta read-only (phone theke bodlano jabe na)")
             if e.get("lock") and rc._running(tab):
@@ -33449,6 +33787,9 @@ class RemoteUIMirror:
     # ───── PC -> phone: schema + diff (UI thread, ~1s) ─────
     def tick(self, force=False):
         rc = self.rc
+        if rc._viewers <= 0 and self.edit:
+            self.edit = False                       # phone chole gele Edit Mode auto off
+            self.resend = True
         if self.view is None or rc.status != "Connected" or rc._viewers <= 0 or not rc.cfg["enabled"]:
             return
         now = time.time()
