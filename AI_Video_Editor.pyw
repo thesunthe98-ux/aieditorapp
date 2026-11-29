@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.4.7"
+APP_VERSION = "3.4.8"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -32264,6 +32264,24 @@ class RemoteBridge:
     def _send(self, obj):
         self._out.put(json.dumps(obj))
 
+    def _log_ui_err(self, where=""):
+        """Mirror er chape rakha error gulo remote_ui_error.log e likhe (ekta error ekbar) + Info note e dekhay."""
+        try:
+            import traceback
+            tb = traceback.format_exc()
+            last = (tb.strip().splitlines() or [""])[-1][:200]
+            self.ui.last_err = (where + " " + last).strip()[:160]
+            seen = self.__dict__.setdefault("_ui_err_seen", set())
+            if last in seen or len(seen) > 50:
+                return
+            seen.add(last)
+            base = globals().get("WORKSPACE") or os.path.dirname(os.path.abspath(__file__))
+            os.makedirs(base, exist_ok=True)
+            with open(os.path.join(base, "remote_ui_error.log"), "a", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S") + " " + where + "\n" + tb + "\n")
+        except Exception:
+            pass
+
     # ───────── UI thread tick ─────────
     def _tick(self):
         try:
@@ -32271,7 +32289,7 @@ class RemoteBridge:
             try:
                 self.ui.tick()                                         # REMOTE v3
             except Exception:
-                pass
+                self._log_ui_err("tick")
             if self.status == "Connected":
                 now = time.time()
                 if now - self._last_calc_t >= 1.5 or self._need_full:
@@ -32302,7 +32320,7 @@ class RemoteBridge:
                     try:
                         self.ui.handle(v)
                     except Exception:
-                        pass
+                        self._log_ui_err("handle")
                 elif k == "changed":
                     changed = True
                 elif k == "test":
@@ -32879,6 +32897,7 @@ class RemoteUIMirror:
         self.t0 = 0.0
         self.resend = True
         self.edit = False           # EDIT MODE: phone theke text/nam/add/delete (phone er "Edit Mode" button)
+        self.last_err = ""          # build/tick e chape rakha shesh error (Info note e dekhay)
 
     # ───── registry helpers ─────
     @staticmethod
@@ -32965,6 +32984,54 @@ class RemoteUIMirror:
                 for k, v in old.items():
                     setattr(mb, k, v)
         return run
+
+    @staticmethod
+    def _dlg_capture(fn):
+        """Phone theke click: PC er messagebox jeno UI atkay na dey. askyesno/askokcancel = Yes (phone e confirm hoyei geche).
+        showinfo/warning/error er text dhore rakhe — kichu dekhale phone e error hishebe pathai (ValueError)."""
+        import tkinter.messagebox as mb
+        names = ("askyesno", "askokcancel", "showinfo", "showwarning", "showerror")
+        old = {k: getattr(mb, k) for k in names}
+        seen = []
+
+        def _say(*a, **k):
+            try:
+                seen.append(str(a[1] if len(a) > 1 else k.get("message", "")).strip().split("\n")[0])
+            except Exception:
+                seen.append("")
+        mb.askyesno = lambda *a, **k: True
+        mb.askokcancel = lambda *a, **k: True
+        mb.showinfo = mb.showwarning = mb.showerror = _say
+        try:
+            fn()
+        finally:
+            for k, v in old.items():
+                setattr(mb, k, v)
+        if seen:
+            raise ValueError((seen[0] or "PC te dialog ashchilo")[:110])
+
+    def _voice_start(self, a):
+        if a._voice_main_running:
+            raise ValueError("Voice+SRT already cholche")
+        self._dlg_capture(a.voice_start)
+        return self._late_reply(1, lambda: a._voice_main_running, "Voice START hoyeche", "Shuru hoy ni \u2014 PC te dekho")
+
+    def _voice_regen(self, a, name, what):
+        if name in (getattr(a, "_voice_regens", None) or {}):
+            raise ValueError("Ei script er kaj ekhon-i cholche")
+        if what == "gemini":
+            self._dlg_capture(lambda: a.voice_fix_srt(name))
+        else:
+            self._dlg_capture(lambda: a.voice_regen(name, what))
+        return self._late_reply(1, lambda: name in a._voice_regens, "Shuru hoyeche", "Shuru hoy ni \u2014 PC te dekho")
+
+    def _t3_fix(self, t, b, mode):
+        if t._chk_busy:
+            raise ValueError("Check cholche \u2014 shesh hole Fix koro")
+        if t._hub is not None:
+            raise ValueError("Start cholche \u2014 shesh hole Fix koro")
+        self._dlg_capture(lambda: t._fix_fails(b, mode))
+        return self._late_reply(3, lambda: t._hub is not None, "Fix shuru hoyeche", "Shuru hoy ni \u2014 PC te dekho")
 
     @staticmethod
     def _set_lang(b, v, changed):
@@ -33282,6 +33349,9 @@ class RemoteUIMirror:
                     E(P + Q + "top", "button", "Top", group=g, click=lambda b=b: t._move_top(b)),
                     self._edbtn(P + Q + "del", "Delete", lambda b=b: self._auto_yes(lambda: t._delete_box(b))(), g),
                     E(P + Q + "check", "button", "Check animations", group=g, click=lambda b=b: check(b), lock=True),
+                    E(P + Q + "fixf", "button", "Fix fails", group=g, click=lambda b=b: self._t3_fix(t, b, "fails"), lock=True),
+                    E(P + Q + "fixl", "button", "Fix limit", group=g, click=lambda b=b: self._t3_fix(t, b, "limit"), lock=True),
+                    E(P + Q + "fixa", "button", "Fix fails + limit", group=g, click=lambda b=b: self._t3_fix(t, b, "all"), lock=True),
                 ]
         elif sec == "chrome":
             out += [val("base", lambda: t._chrome_base()),
@@ -33442,12 +33512,15 @@ class RemoteUIMirror:
             return ""
 
     @staticmethod
-    def _t1_voice_rows(a):
-        out = []
+    def _t1_voice_list(a):
+        """Voice+SRT generated folder gulo: [{name, when, m, s, c, st, h, fl}] (fl: g=Gemini fix, r=Regenerate SRT, m=Regenerate MP3)."""
+        import zlib
         base = VOICE_OUTPUT
         if not os.path.isdir(base):
-            return ""
+            return []
         live = getattr(a, "_voice_live", {}) or {}
+        regens = getattr(a, "_voice_regens", {}) or {}
+        t0s = getattr(a, "_voice_regen_t0", {}) or {}
         items = []
         for d in os.listdir(base):
             fp = os.path.join(base, d)
@@ -33457,17 +33530,44 @@ class RemoteUIMirror:
                 except OSError:
                     pass
         items.sort(reverse=True)
+        rows = []
         for ts, d, fp in items[:RemoteUIMirror.T1_VOICE_ROWS]:
             try:
-                names = [x.lower() for x in os.listdir(fp)]
+                files = [x for x in os.listdir(fp) if os.path.isfile(os.path.join(fp, x))]
             except OSError:
-                names = []
-            mp3 = "m" if any(x.endswith(".mp3") for x in names) else "-"
-            srt = "s" if any(x.endswith(".srt") for x in names) else "-"
-            st = str((live.get(d) or {}).get("state", ""))[:6]
-            when = time.strftime("%d %b %H:%M", time.localtime(ts))
-            out.append("\t".join([d.replace("\t", " ").replace("\n", " ")[:60], when, mp3, srt, st]))
-        return "\n".join(out)
+                files = []
+            rg, t0 = regens.get(d), t0s.get(d)
+            stale = ({"mp3": {"mp3", "srt", "corr"}, "srt": {"srt", "corr"}}.get(rg, {"corr"})
+                     if (rg and t0) else set())
+
+            def ok(kind, x, fp=fp, stale=stale, t0=t0):
+                if x.startswith(".regen_tmp"):
+                    return False
+                if kind not in stale:
+                    return True
+                try:
+                    return os.path.getmtime(os.path.join(fp, x)) >= t0 - 1
+                except OSError:
+                    return False
+            has_mp3 = any(os.path.splitext(x)[1].lower() in AUDIO_EXTS and ok("mp3", x) for x in files)
+            has_srt = any(x.lower().endswith(".srt") and not x.startswith(VOICE_CORR_PREFIX) and ok("srt", x) for x in files)
+            has_corr = any(x.startswith(VOICE_CORR_PREFIX) and x.lower().endswith(".srt") and ok("corr", x) for x in files)
+            src = any(os.path.exists(os.path.join(b, d + ".txt")) for b in (VOICE_DONE, VOICE_SCRIPTS))
+            fl = ("g" if (_voice_find_lb(d) and has_srt) else "") + ("r" if has_mp3 else "") + ("m" if src else "")
+            st = "regen" if rg else str((live.get(d) or {}).get("state", ""))[:6]
+            rows.append({"name": d, "when": time.strftime("%d %b %H:%M", time.localtime(ts)),
+                         "m": "m" if has_mp3 else "-", "s": "s" if has_srt else "-", "c": "c" if has_corr else "-",
+                         "st": st, "h": "%08x" % (zlib.crc32(d.encode("utf-8")) & 0xffffffff), "fl": fl})
+        return rows
+
+    @staticmethod
+    def _t1_voice_text(rows):
+        return "\n".join("\t".join([r["name"].replace("\t", " ").replace("\n", " ")[:60], r["when"], r["m"], r["s"],
+                                    r["st"], r["c"], r["h"], r["fl"]]) for r in rows)
+
+    @staticmethod
+    def _t1_voice_rows(a):
+        return RemoteUIMirror._t1_voice_text(RemoteUIMirror._t1_voice_list(a))
 
     def _t1b(self, a, sec):
         E = self._e
@@ -33595,14 +33695,22 @@ class RemoteUIMirror:
                     "split_credit_limit", "gen_timeout_min", "export_timeout_min", "convert_timeout_min",
                     "zamzar_check_sec", "gemini_enabled", "gemini_timeout_min", "gemini_tries", "after_action",
                     "after_delay_min"]                              # ext_id / accounts / email kokhono na
+            vrows = self._t3_cached("t1vlist", lambda: self._t1_voice_list(a), 2.0)
+            if not isinstance(vrows, list):
+                vrows = []
             out += [
+                flag("canstart", a.voice_start_btn), flag("canstop", a.voice_stop_btn),
+                E(P + "start", "button", "START", click=lambda: self._voice_start(a)),
+                E(P + "stop", "button", "STOP", click=lambda: a.voice_stop()),
+                E(P + "hide", "button", "Hide / Unhide Chrome", click=lambda: a.voice_toggle_chrome()),
+                self._edbtn(P + "clear", "Clear All", lambda: self._dlg_capture(a.voice_clear_all)),
                 val("status", lambda: a.voice_status.cget("text")),
                 val("stcol", lambda: a.voice_status.cget("fg")),
                 val("active", lambda: a.voice_active_lbl.cget("text")),
                 val("running", lambda: "1" if a._voice_main_running else "0"),
                 val("hidetxt", lambda: a.voice_hide_btn.cget("text")),
                 self._after_sel(P + "after", a._voice_after_var, lambda: a.voice_save_settings(True)),
-                val("res", lambda: self._t3_cached("t1vres", lambda: self._t1_voice_rows(a), 2.0)),
+                val("res", lambda: self._t1_voice_text(vrows)),
                 val("log", lambda: self._t1_tail(a.voice_log)),
                 val("queue", lambda: self._t3_cached(
                     "t1vq", lambda: "\n".join(sorted((os.path.splitext(x)[0] for x in os.listdir(VOICE_SCRIPTS)
@@ -33611,6 +33719,7 @@ class RemoteUIMirror:
                 val("sname", lambda: a.voice_sname.get()),
                 val("svoice", lambda: a.voice_svoice.get()),
                 val("sbangla", lambda: "1" if a.voice_sbangla.get() == "1" else "0"),
+                val("szamzar", lambda: "1" if a.voice_szamzar.get() == "1" else "0"),
                 val("acn", lambda: str(len([l for l in a.voice_atext.get("1.0", "end-1c").splitlines() if l.strip()]))),
             ]
             out += big("rawtext", a.voice_stext) + big("lbtext", a.voice_ltext) + big("prompt", a.voice_ptext)
@@ -33618,6 +33727,14 @@ class RemoteUIMirror:
             for k in keys:
                 if k in vv:
                     out.append(E(self._id(P, "s_" + k), "label", k, lambda v=vv[k]: str(v.get()), group="Settings"))
+            for r_ in vrows:
+                n_, h_, fl_ = r_["name"], r_["h"], r_["fl"]
+                if "g" in fl_:
+                    out.append(self._edbtn(P + "gx_" + h_, "Gemini fix", lambda n_=n_: self._voice_regen(a, n_, "gemini"), "Generated"))
+                if "r" in fl_:
+                    out.append(self._edbtn(P + "rs_" + h_, "Regenerate SRT", lambda n_=n_: self._voice_regen(a, n_, "srt"), "Generated"))
+                if "m" in fl_:
+                    out.append(self._edbtn(P + "rm_" + h_, "Regenerate MP3", lambda n_=n_: self._voice_regen(a, n_, "mp3"), "Generated"))
         return out
     # ===== REMOTE v8 T1B END =====
 
@@ -33690,9 +33807,10 @@ class RemoteUIMirror:
                 out = self._t1(rc.app, sec)
         except Exception:
             out = []
+            rc._log_ui_err("build t%s.%s" % (tab, sec))
         if not out:
             out = [self._e(f"t{tab}.{sec or 'x'}.note", "label", "Info",
-                           lambda: "Ei tab/section er mirror toiri hoy ni \u2014 Dashboard (START/STOP/screenshot) use koro.")]
+                           lambda: (("Error: " + self.last_err + " | ") if self.last_err else "") + "Ei tab/section er mirror toiri hoy ni \u2014 Dashboard (START/STOP/screenshot) use koro.")]
         for e in out:
             if e["type"] in ("text", "textarea"):
                 if not self.edit or e.get("set") is None:
@@ -38766,7 +38884,7 @@ class App(_Base):
             self._voice_sort.set("date")
 
         self.header(f, "Voice + SRT",
-                    "Script \u2192 Speechify (MP3) \u2192 VeePN \u2192 Zamzar (SRT). Bangla ON thakle SRT Speechify Captions theke (VPN lagbe na). "
+                    "Script \u2192 Speechify (MP3) \u2192 VeePN \u2192 Zamzar (SRT). Script section e SRT switch OFF hole SRT Speechify Captions theke (VPN lagbe na). "
                     "Prottek script er MP3+SRT alada folder e.")
 
         # ── always-visible control bar ──
@@ -38884,6 +39002,19 @@ class App(_Base):
         bn_row = tk.Frame(ec, bg=PANEL)                 # alada row — screen soto hole-o Bangla button dekha jabe
         bn_row.pack(fill="x", padx=14, pady=(0, 8), after=name_row)
         mktoggle(bn_row, "Bangla", self.voice_sbangla, bg=PANEL).pack(side="left")
+        self.voice_szamzar = tk.StringVar(value="1")        # ON (default) = SRT Zamzar theke, OFF = Speechify Captions theke
+        mktoggle(bn_row, "SRT", self.voice_szamzar, bg=PANEL).pack(side="left", padx=(28, 0))
+        self.voice_szamzar_lbl = mklabel(bn_row, "", 9, MUTED, bg=PANEL)
+        self.voice_szamzar_lbl.pack(side="left", padx=(10, 0))
+
+        def _sz_lbl(*_a):
+            try:
+                self.voice_szamzar_lbl.configure(
+                    text="SRT \u2192 Zamzar (VPN)" if self.voice_szamzar.get() == "1" else "SRT \u2192 Speechify Captions")
+            except Exception:
+                pass
+        self.voice_szamzar.trace_add("write", _sz_lbl)
+        _sz_lbl()
         boxes = tk.Frame(ec, bg=PANEL)
         boxes.pack(fill="both", expand=True, padx=12, pady=(0, 12))
         boxes.columnconfigure(0, weight=1, uniform="vbox")
@@ -39013,6 +39144,8 @@ class App(_Base):
         self.voice_svoice.trace_add("write", lambda *a: None if self._voice_loading else
                                     self._voice_sched("script", self._voice_autosave_script, 900))
         self.voice_sbangla.trace_add("write", lambda *a: None if self._voice_loading else
+                                     self._voice_sched("script", self._voice_autosave_script, 300))
+        self.voice_szamzar.trace_add("write", lambda *a: None if self._voice_loading else
                                      self._voice_sched("script", self._voice_autosave_script, 300))
         self.voice_stext.bind("<<Modified>>", self._voice_text_modified)
         self.voice_ltext.bind("<<Modified>>", self._voice_text_modified)
@@ -39495,6 +39628,16 @@ class App(_Base):
         if old and old != name and old in d["bangla"]:
             del d["bangla"][old]
             changed = True
+        if old and old != name and old in d["srt_sp"]:
+            del d["srt_sp"][old]
+            changed = True
+        want_sp = bool(self.voice_szamzar.get() == "0")            # switch OFF = Speechify SRT
+        if want_sp and not d["srt_sp"].get(name):
+            d["srt_sp"][name] = True
+            changed = True
+        elif not want_sp and name in d["srt_sp"]:
+            del d["srt_sp"][name]
+            changed = True
         want_bn = bool(self.voice_sbangla.get() == "1")
         if want_bn and not d["bangla"].get(name):
             d["bangla"][name] = True
@@ -39562,6 +39705,7 @@ class App(_Base):
         self.voice_sname.set("")
         self.voice_svoice.set("")
         self.voice_sbangla.set("0")
+        self.voice_szamzar.set("1")
         self._voice_loading = False
         for w in (self.voice_stext, self.voice_ltext):
             w.delete("1.0", "end")
@@ -39591,6 +39735,7 @@ class App(_Base):
         _vd = _voice_voices_load()
         self.voice_svoice.set(str(_vd["map"].get(os.path.splitext(fname)[0], "") or ""))
         self.voice_sbangla.set("1" if _vd["bangla"].get(os.path.splitext(fname)[0]) else "0")
+        self.voice_szamzar.set("0" if _vd["srt_sp"].get(os.path.splitext(fname)[0]) else "1")
         self._voice_loading = False
         for w, base in ((self.voice_stext, VOICE_SCRIPTS), (self.voice_ltext, VOICE_LB)):
             p = os.path.join(base, fname)
@@ -39612,6 +39757,7 @@ class App(_Base):
                 _k = os.path.splitext(self._voice_cur_script)[0]
                 _a = _d["map"].pop(_k, None) is not None
                 _b = _d["bangla"].pop(_k, None) is not None
+                _b = (_d["srt_sp"].pop(_k, None) is not None) or _b
                 if _a or _b:
                     _voice_voices_save(_d)
             except Exception:
@@ -40806,10 +40952,11 @@ def _voice_voices_load():
         d = {}
     if not isinstance(d, dict):
         d = {}
-    m, n, b = d.get("map"), d.get("names"), d.get("bangla")
+    m, n, b, sp = d.get("map"), d.get("names"), d.get("bangla"), d.get("srt_sp")
     return {"map": m if isinstance(m, dict) else {},
             "names": [x for x in n if isinstance(x, str) and x.strip()] if isinstance(n, list) else [],
-            "bangla": b if isinstance(b, dict) else {}}
+            "bangla": b if isinstance(b, dict) else {},
+            "srt_sp": sp if isinstance(sp, dict) else {}}
 
 
 def _voice_voices_save(d):
@@ -40826,8 +40973,13 @@ def voice_for_script(name, cfg=None):
 
 
 def script_is_bangla(name):
-    """Script er 'Bangla' button on thakle True (Speechify style text e bangla accent boshbe)."""
+    """Script er 'Bangla' button on thakle True (shudhu Speechify voice/style e bangla accent — SRT source er shathe kono somporko nei)."""
     return bool(_voice_voices_load()["bangla"].get(name))
+
+
+def script_srt_zamzar(name):
+    """Script er 'Zamzar SRT' switch (default ON). OFF hole SRT Speechify Captions theke hobe."""
+    return not bool(_voice_voices_load()["srt_sp"].get(name))
 
 
 BANGLA_STYLE_DEFAULT = "Read this in a warm, friendly tone with bangla accent."
@@ -42794,7 +42946,7 @@ class VoiceRunner:
         rm_tree(parts_dir)
 
     def do_srt(self, mp3, srt):
-        if getattr(self, "_bangla", False):                 # Bangla button on -> Speechify Captions (VPN/Zamzar lagbe na)
+        if not getattr(self, "_srt_zamzar", True):          # "Zamzar SRT" switch OFF -> Speechify Captions (VPN/Zamzar lagbe na)
             return self.do_srt_speechify(mp3, srt)
         for attempt in range(int(self.cfg["max_vpn_tries"])):
             self.check_stop()
@@ -42825,7 +42977,7 @@ class VoiceRunner:
                 self.close_page(page)
         raise RuntimeError("Zamzar e sob chesta fail")
 
-    # ───────── Bangla script: SRT Speechify Captions theke (VPN ar Zamzar lagbe na) ─────────
+    # ───────── "Zamzar SRT" switch OFF: SRT Speechify Captions theke (VPN ar Zamzar lagbe na) ─────────
     _CAP_LIMIT_RE = re.compile(
         r"reached (your|the|our) .{0,40}limit|limit (reached|exceeded)|daily limit|free (limit|quota|plan limit)"
         r"|out of (free )?(minutes|credits|quota)|not enough (credits|minutes)|insufficient (credits|minutes)"
@@ -43842,6 +43994,7 @@ class VoiceRunner:
         if os.path.exists(tmp):
             os.remove(tmp)
         self._bangla = script_is_bangla(name)
+        self._srt_zamzar = script_srt_zamzar(name)
         self.do_speechify(text, tmp, voice_for_script(name, self.cfg))
         for f in os.listdir(out):
             if os.path.splitext(f)[1].lower() in AUDIO_EXTS and f != ".regen_tmp.mp3":
@@ -43858,6 +44011,7 @@ class VoiceRunner:
         if os.path.exists(tmp):
             os.remove(tmp)
         self._bangla = script_is_bangla(name)
+        self._srt_zamzar = script_srt_zamzar(name)
         self.do_srt(mp3, tmp)
         for f in os.listdir(out):
             if f.lower().endswith(".srt") and f != ".regen_tmp.srt":      # purano SRT + purano Corrected SRT
@@ -43915,9 +44069,11 @@ class VoiceRunner:
         mp3, srt = os.path.join(out, f"{name}.mp3"), os.path.join(out, f"{name}.srt")
         self.log(f"===== {name} =====")
         self._bangla = script_is_bangla(name)
+        self._srt_zamzar = script_srt_zamzar(name)
         try:
             if not (os.path.exists(mp3) and os.path.getsize(mp3) > 1000):
                 self._bangla = script_is_bangla(name)
+                self._srt_zamzar = script_srt_zamzar(name)
                 self.do_speechify(text, mp3, voice_for_script(name, self.cfg))
                 for _f in os.listdir(out):               # notun MP3 hole purano SRT / Corrected SRT ar kaj-er na
                     if _f.lower().endswith(".srt"):
