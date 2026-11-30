@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.5.2"
+APP_VERSION = "3.5.3"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -22927,6 +22927,7 @@ class Tab2Editor(tk.Frame):
 
 ANIM_BASE = os.path.join(WORKSPACE, "Anim2D")
 ANIM_PROMPTS = os.path.join(ANIM_BASE, "prompts.json")     # 2D Animation section er shob prompt box
+ANIM_RENDER_CFG = os.path.join(ANIM_BASE, "render.json")   # upor er "Render" toggle ON/OFF
 ANIM3D_BASE = os.path.join(WORKSPACE, "Anim3D")
 ANIM3D_CFG = os.path.join(ANIM3D_BASE, "settings.json")       # 3D Animation section er shob input/prompt
 ANIM3D_INTRO_MSG = ("i have my script and audio ready.i 'm giving them to you.also i'm giving srt file also "
@@ -23222,6 +23223,732 @@ def anim_done_nums(outd):
     except Exception:
         pass
     return res
+
+
+# ───── HTML -> MP4 render (convert.js, Node + Puppeteer) ─────
+ANIM_RENDER_DIR = os.path.join(ANIM_BASE, "renderer")      # convert.js + node_modules ekhane thake
+ANIM_NODE_DIR = os.path.join(ANIM_RENDER_DIR, "nodejs")    # system e Node na thakle auto download kora portable Node
+ANIM_RENDERED_SUFFIX = " rendered"                         # video folder = "<box folder> rendered"
+ANIM_CONVERT_JS = r'''// HTML animation -> MP4 converter (Puppeteer + ffmpeg)  [FAST VERSION: parallel + GPU]
+// ---------------- Settings ----------------
+const FPS = 30;            // frames per second (24 / 30 / 60)
+const DUR = 7;             // final video length in seconds
+const STRETCH = true;      // true = animation plays ONCE across the whole video (no repeat)
+const USE_GPU = true;      // true = use GPU video encoder if found (NVIDIA/AMD/Intel)
+
+const RATIO = '16:9';      // e.g. '16:9', '9:16', '1:1', '4:5', '21:9'
+const SHORT_SIDE = 720;   // choto side koto pixel (1080 = Full HD, 720 = HD, 2160 = 4K)
+const SCALE = 2;           // render quality (2 recommended)
+
+// ---- NOTUN: speed settings ----
+// Ekshathe koyta file render hobe. RAM 7.4GB tai 3 diye shuru korun.
+// Task Manager-e Memory 90%-er upore gele 2 korun. CPU/RAM duto-i kom use hole 4 korun.
+const CONC = 1;
+// Screenshot JPEG quality (95 = beshi quality, 85 = fast, quality almost same)
+const JPEG_QUALITY = 85;
+// Ekta screenshot ei sekender beshi lagle atke gechhe dhore error dibe (ms)
+const SHOT_TIMEOUT = 40000;
+
+// Video-te shudhu animation thakbe (button, progress bar, timer, frame sob hide hobe).
+// null = auto (page-er sobcheye boro svg/canvas khuje ney). Auto na mile selector din, e.g. '#stage' ba '.scene'
+// NOTE: 1.html er jonno '#stage' dite hobe (canvas + img + svg layer ekshathe lage).
+const STAGE = '#stage';
+// STAGE selector dile, oi element er original design size (page er CSS/JS e jeta ache).
+// 1.html: #stage = 1920x1080. STAGE = null hole eta use hoy na.
+const STAGE_W = 1920, STAGE_H = 1080;
+const HIDE_UI = true;      // false dile page jemon ache temon-i capture hobe
+
+// Browser (Chrome) GPU: false = software (stable, parallel-e kaj kore). true = real GPU (atke jete pare, CONC=1 diye try korun).
+const BROWSER_GPU = true;
+// true = page-er canvas blur effect bondho (GPU-te crash hole eta true korun)
+const NO_BLUR = false;
+
+// If auto-detection gets a file wrong, set its real length here (seconds), e.g.:
+// const NATIVE = { 'my-intro.html': 2 };
+const NATIVE = {};
+
+// Sob file-e ekii cycle length (seconds) apply korte. null = auto-detect.
+const CYCLE = 7;
+
+// Debug: true dile prottek file-er ekta test frame (<name>_test.jpg) save hobe.
+// Video complete hole oi test jpg auto-delete hoye jay. Normally false rakhun.
+const SAVE_TEST_FRAME = false;
+// ------------------------------------------
+// App mode: node convert.js --app --in <htmlFolder> --out <videoFolder> --only "1.html,2.html"
+// (kono argument na dile ager motoi input/ -> output/)
+const argv = process.argv.slice(2);
+const opt = k => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : null; };
+const APP = argv.includes('--app');
+const say = (tag, ...a) => { if (APP) console.log(['@@' + tag, ...a].join('\t')); };
+
+// ---- auto-calculate size from ratio (don't edit) ----
+const [RW, RH] = RATIO.split(':').map(Number);
+if (!RW || !RH) throw new Error(`Invalid RATIO "${RATIO}". Use format like '16:9'.`);
+const even = n => Math.round(n / 2) * 2;   // H.264 needs even numbers
+const OUT_W = RW >= RH ? even(SHORT_SIDE * RW / RH) : even(SHORT_SIDE);
+const OUT_H = RW >= RH ? even(SHORT_SIDE) : even(SHORT_SIDE * RH / RW);
+const W = Math.round(OUT_W / SCALE), H = Math.round(OUT_H / SCALE);   // browser viewport size
+
+const puppeteer = require('puppeteer');
+const { spawn, spawnSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const { pathToFileURL } = require('url');
+
+// Runs inside the page before anything else: makes time fully controllable.
+const shim = (noBlur) => {
+  if (noBlur && window.CanvasRenderingContext2D) {
+    Object.defineProperty(CanvasRenderingContext2D.prototype, 'filter', { get() { return 'none'; }, set() {} });
+  }
+  // WebGL canvas screenshot-e black asha thamate: drawing buffer preserve koro
+  const gc = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (t, o) {
+    if (/webgl/.test(t)) o = Object.assign({}, o, { preserveDrawingBuffer: true });
+    return gc.call(this, t, o);
+  };
+  let T = 0, Q = [], id = 0;
+  window.requestAnimationFrame = cb => { Q.push(cb); return ++id; };
+  window.cancelAnimationFrame = () => {};
+  performance.now = () => T;
+  window.__tick = ms => {
+    T = ms;
+    const q = Q; Q = [];
+    q.forEach(f => { try { f(ms); } catch (e) {} });
+    if (document.getAnimations) document.getAnimations().forEach(a => { try { a.pause(); a.currentTime = ms; } catch (e) {} });
+  };
+};
+
+// Finds how long the animation really is (ms), or null.
+//  1) JS/SVG-driven animation: watch the SVG change over time. The length is where it loops back
+//     to the start state, or where it stops changing (holds still) for 1 second.
+//  2) Only if (1) finds nothing: use CSS animation durations (pure-CSS pages).
+// Decorative infinite CSS animations (clouds, waves...) no longer override a detected JS animation.
+async function detectCycle(page) {
+  return page.evaluate(() => {
+    const svg = document.querySelector('svg');
+    if (svg) {
+      const xs = new XMLSerializer(), ser = () => xs.serializeToString(svg);
+      window.__tick(0);
+      const base = ser();
+      let prev = base, last = 0, changed = false, soft = 0;
+      for (let ms = 10; ms <= 30000; ms += 10) {
+        window.__tick(ms);
+        const s = ser();
+        if (s !== prev) { changed = true; last = ms; prev = s; }
+        if (changed && s === base) return ms;            // looped back to the start
+        if (changed && ms - last >= 1000) return last;   // stopped changing: animation ended
+        if (changed && !soft && ms - last >= 500) soft = last;  // first short pause (fallback guess)
+      }
+      // page loops with a fade/tail (never returns to the exact start state): use the first pause
+      if (changed && soft) return soft;
+    }
+    let cyc = 0;
+    if (document.getAnimations) {
+      document.getAnimations().forEach(a => {
+        try {
+          const t = a.effect.getComputedTiming();
+          const len = isFinite(t.endTime) ? t.endTime : Number(t.duration);
+          if (len > cyc) cyc = len;
+        } catch (e) {}
+      });
+    }
+    return cyc || null;
+  });
+}
+
+// Hides everything except the animation stage and scales the stage to fill the whole viewport.
+// 1) STAGE selector paile seta use kore. 2) Na paile auto-detect kore: page-er boro layer gula (canvas/svg/img)
+// ekshathe thake emon stage wrapper khuje ney. Dutoi kaj na korle full page capture hoy.
+async function isolateStage(page, file) {
+  const res = await page.evaluate((sel, sw, sh) => {
+    let el = sel ? document.querySelector(sel) : null;
+    let how = el ? 'selector' : '';
+    if (!el) {
+      const area = c => { const r = c.getBoundingClientRect(); return r.width * r.height; };
+      const cands = [...document.querySelectorAll('svg, canvas, img, video')].filter(c => !c.closest('button') && area(c) > 0);
+      const mx = Math.max(0, ...cands.map(area));
+      const big = cands.filter(c => area(c) >= mx * 0.4);
+      if (big.length) {
+        el = big[0];
+        // sob boro layer-er common parent
+        while (el.parentElement && el !== document.body && !big.every(c => el.contains(c))) el = el.parentElement;
+        // same size-er bahire-r wrapper (camera/zoom wrapper) o dhore nao
+        const lw = e => e.offsetWidth || parseFloat(getComputedStyle(e).width) || 0;
+        const lh = e => e.offsetHeight || parseFloat(getComputedStyle(e).height) || 0;
+        while (el.parentElement && el.parentElement !== document.body && el.parentElement !== document.documentElement &&
+               Math.abs(lw(el.parentElement) - lw(el)) < 3 && Math.abs(lh(el.parentElement) - lh(el)) < 3) el = el.parentElement;
+        how = 'auto';
+      }
+    }
+    if (!el) return false;
+    const skip = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'TITLE']);
+    // hide every sibling along the path from stage up to <body>
+    let n = el;
+    while (n && n !== document.body && n.parentElement) {
+      [...n.parentElement.children].forEach(s => {
+        if (s !== n && !skip.has(s.tagName)) s.style.setProperty('display', 'none', 'important');
+      });
+      if (n !== el) {
+        ['margin', 'padding', 'border', 'borderRadius', 'boxShadow'].forEach(p => n.style.setProperty(p === 'borderRadius' ? 'border-radius' : p === 'boxShadow' ? 'box-shadow' : p, p === 'border' ? 'none' : '0', 'important'));
+        n.style.setProperty('transform', 'none', 'important');
+      }
+      n = n.parentElement;
+    }
+    // stage-er bhitore thaka button/control o hide koro
+    document.querySelectorAll('button, [role="button"], input, select').forEach(b => b.style.setProperty('display', 'none', 'important'));
+    const st = document.createElement('style');
+    st.textContent = 'html,body{margin:0!important;padding:0!important;background:#000!important;overflow:hidden!important}';
+    document.head.appendChild(st);
+    const cs = getComputedStyle(el);
+    const dw = parseFloat(cs.width) || sw, dh = parseFloat(cs.height) || sh;   // stage-er original (unscaled) size
+    const set = (p, v) => el.style.setProperty(p, v, 'important');
+    const k = Math.min(innerWidth / dw, innerHeight / dh);
+    set('position', 'fixed'); set('left', (innerWidth - dw * k) / 2 + 'px'); set('top', (innerHeight - dh * k) / 2 + 'px'); set('right', 'auto'); set('bottom', 'auto');
+    set('margin', '0'); set('border', 'none'); set('border-radius', '0');
+    set('box-shadow', 'none'); set('z-index', '2147483647');
+    set('max-width', 'none'); set('max-height', 'none');
+    set('width', dw + 'px'); set('height', dh + 'px');
+    set('transform-origin', '0 0');
+    set('transform', 'scale(' + k + ')');
+    return how + ' <' + el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + '> ' + Math.round(dw) + 'x' + Math.round(dh);
+  }, STAGE, STAGE_W, STAGE_H);
+  if (!res) console.log(`  ${file}: stage element not found - capturing full page`);
+  else console.log(`  ${file}: stage = ${res}`);
+}
+
+function pickEncoder() {
+  const cpu = { name: 'libx264', label: 'CPU (libx264)', args: ['-crf', '18', '-preset', 'veryfast'] };
+  if (!USE_GPU) return cpu;
+  const gpu = [['h264_nvenc', 'NVIDIA GPU'], ['h264_amf', 'AMD GPU'], ['h264_qsv', 'Intel GPU']];
+  for (const [name, label] of gpu) {
+    const args = ['-b:v', '16M'];
+    const r = spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=black:s=' + OUT_W + 'x' + OUT_H + ':r=30',
+      '-frames:v', '5', '-c:v', name, '-pix_fmt', 'yuv420p', ...args, '-f', 'null', '-'], { encoding: 'utf8' });
+    if (r.status === 0) return { name, label, args };
+  }
+  return cpu;
+}
+const ENC = pickEncoder();
+console.log(`Output: ${OUT_W}x${OUT_H} (${RATIO}), ${FPS}fps, ${DUR}s`);
+console.log('Video encoder: ' + ENC.label);
+console.log(`Browser rendering: ${BROWSER_GPU ? 'GPU' : 'software (CPU)'}, parallel files: ${CONC}\n`);
+
+// Output mp4 ta sotti complete kina check kore (ffprobe diye duration dekhe).
+// Ager version-er adhura mp4 (moov nai / choto duration) ke "incomplete" dhore re-render hobe.
+function isComplete(file) {
+  if (!fs.existsSync(file) || fs.statSync(file).size === 0) return false;
+  const r = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], { encoding: 'utf8' });
+  if (r.error) return true;                      // ffprobe nai: file ache dhore nilam
+  if (r.status !== 0) return false;              // file corrupt / adhura
+  const d = parseFloat(String(r.stdout).trim());
+  return isFinite(d) && d >= DUR - 0.15;
+}
+const rm = f => { try { fs.unlinkSync(f); } catch (e) {} };
+const prog = {};   // file -> 0..1 (live progress)
+const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
+
+// ---- Folder support: "5/" (with index.html + scene.js inside) is treated just like "5.html" ----
+// Returns the full path of the html file to open for an input entry (file or folder), or null if none.
+function resolveEntry(inDir, name) {
+  const full = path.join(inDir, name);
+  let st;
+  try { st = fs.statSync(full); } catch (e) { return null; }
+  if (st.isFile()) return /\.html?$/i.test(name) ? full : null;
+  if (st.isDirectory()) {
+    for (const c of ['index.html', 'index.htm']) {
+      const f = path.join(full, c);
+      if (fs.existsSync(f)) return f;
+    }
+    // no index.html: use the only/first .html inside the folder
+    const any = fs.readdirSync(full).filter(f => /\.html?$/i.test(f))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))[0];
+    return any ? path.join(full, any) : null;
+  }
+  return null;
+}
+// Output name: "1.html" -> "1", folder "5" -> "5"
+const baseName = name => /\.html?$/i.test(name) ? path.parse(name).name : name;
+
+async function convert(browser, file, inDir, outDir) {
+  const out = path.join(outDir, baseName(file) + '.mp4');
+  const tmp = out + '.part';                       // render cholar shomoy ei naam-e likhbe, 100% hole rename hobe
+  const testJpg = path.join(outDir, baseName(file) + '_test.jpg');
+  if (isComplete(out)) { console.log(`  ${file}: already done, skipping`); say('DONE', file); return; }
+  say('START', file);
+  rm(tmp);
+  const entry = resolveEntry(inDir, file);
+  if (!entry) throw new Error('no .html file found for "' + file + '"');
+  const url = pathToFileURL(entry).href;
+  const page = await browser.newPage();
+  const t0 = Date.now();
+  let ff = null;
+  try {
+    page.on('pageerror', e => console.log(`  ${file}: page error: ${e.message}`));
+    await page.setViewport({ width: W, height: H, deviceScaleFactor: SCALE });
+    await page.evaluateOnNewDocument(shim, NO_BLUR);
+
+    // 1) how long is one cycle of this animation?
+    //    CYCLE / NATIVE deya thakle detect lagbe na, tai extra page load bad dewa hoyeche (time bachbe)
+    let cycMs = NATIVE[file] ? NATIVE[file] * 1000 : CYCLE ? CYCLE * 1000 : null;
+    if (!cycMs) {
+      await page.goto(url, { waitUntil: 'load' });
+      cycMs = await detectCycle(page);
+      await page.goto('about:blank');
+    }
+    await page.goto(url, { waitUntil: 'load' });   // fresh start
+    if (HIDE_UI) await isolateStage(page, file);
+    // image/WebGL load hote dao, tarpor first frame draw koro (nahole frame 0 black thake)
+    await new Promise(r => setTimeout(r, 1000));
+    await page.evaluate(() => { window.__tick(0); window.__tick(0); });
+
+    let span = DUR * 1000;                          // how much animation time the video covers
+    if (!cycMs) console.log(`  ${file}: cycle length not detected, using ${DUR}s as is`);
+    else if (STRETCH) {
+      span = cycMs;
+      const f = DUR * 1000 / cycMs;
+      console.log(`  ${file}: cycle = ${(cycMs / 1000).toFixed(2)}s -> plays once over ${DUR}s` + (Math.abs(f - 1) > 0.01 ? ` (speed x${(1 / f).toFixed(2)})` : ''));
+    }
+
+    if (SAVE_TEST_FRAME) {
+      await page.evaluate(ms => window.__tick(ms), Math.min(3000, span * 0.5));
+      await page.screenshot({ path: testJpg, type: 'jpeg', quality: 90 });
+      console.log(`  ${file}: test frame saved -> ${path.basename(testJpg)}`);
+    }
+
+    // 2) render frames: video frame i shows animation time (i/N) * span -> exactly one cycle, no repeat
+    ff = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(FPS), '-i', '-',
+      '-c:v', ENC.name, '-pix_fmt', 'yuv420p', ...ENC.args, '-movflags', '+faststart', '-f', 'mp4', tmp]);
+    let ffErr = '';
+    ff.stderr.on('data', d => ffErr += d);
+    const closed = new Promise((res, rej) => {
+      ff.on('error', rej);
+      ff.on('close', code => code === 0 ? res() : rej(new Error('ffmpeg failed: ' + ffErr)));
+    });
+    closed.catch(() => {});                          // unhandled rejection atkate
+    ff.stdin.on('error', () => {});
+
+    const N = Math.round(DUR * FPS);
+    for (let i = 0; i < N; i++) {
+      prog[file] = i / N;
+      await withTimeout(page.evaluate(ms => window.__tick(ms), i / N * span), SHOT_TIMEOUT, `frame ${i}: tick atke gechhe`);
+      const buf = await withTimeout(page.screenshot({ type: 'jpeg', quality: JPEG_QUALITY, optimizeForSpeed: true }), SHOT_TIMEOUT, `frame ${i}: screenshot atke gechhe`);
+      if (!ff.stdin.write(buf)) await new Promise(r => ff.stdin.once('drain', r));
+    }
+    ff.stdin.end();
+    await closed;
+    delete prog[file];
+    await page.close().catch(() => {});
+    fs.renameSync(tmp, out);                         // 100% complete hoyei final naam pay
+    rm(testJpg);                                     // test pic delete
+    console.log(`  ${file}: done -> output${path.sep}${path.basename(out)}  (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+    say('DONE', file);
+  } catch (e) {
+    try { if (ff) ff.kill(); } catch (_) {}
+    delete prog[file];
+    rm(tmp);
+    await page.close().catch(() => {});
+    throw e;
+  }
+}
+
+(async () => {
+  const inDir = opt('--in') || path.join(__dirname, 'input');
+  const outDir = opt('--out') || path.join(__dirname, 'output');
+  const only = opt('--only') === null ? null : new Set(opt('--only').split(','));
+  fs.mkdirSync(outDir, { recursive: true });
+  // ager run-er adhura .part file ar test jpg muche felo
+  fs.readdirSync(outDir).forEach(f => { if (/\.part$/i.test(f) || /_test\.jpg$/i.test(f)) rm(path.join(outDir, f)); });
+  // .html files AND sub-folders that contain an html (e.g. input/5/index.html + scene.js)
+  const seen = new Set();
+  const files = fs.readdirSync(inDir)
+    .filter(f => (!only || only.has(f)) && resolveEntry(inDir, f))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))   // 1,2,3...10,11 order
+    .filter(f => {                                                       // "5.html" and folder "5" would both make 5.mp4
+      const k = baseName(f).toLowerCase();
+      if (seen.has(k)) { console.log(`  WARNING: "${f}" skipped, "${k}.mp4" is already taken by another entry.`); return false; }
+      seen.add(k); return true;
+    });
+  if (!files.length) { console.log('No .html files (or folders with an index.html) found in the input folder.'); return; }
+  console.log(`Found ${files.length} item(s): ` + files.map(f => fs.statSync(path.join(inDir, f)).isDirectory() ? f + '/' : f).join(', ') + '\n');
+  const launchArgs = ['--allow-file-access-from-files',
+    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+    ...(BROWSER_GPU
+      ? ['--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--enable-zero-copy', '--use-angle=d3d11']
+      : ['--disable-gpu', '--disable-gpu-rasterization', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'])];
+
+  // Prottek worker-er nijer alada Chrome (ekta browser-e eksathe onek page screenshot nile hang hoy)
+  const queue = [...files];
+  const T0 = Date.now();
+  let lastSig = '', lastChange = Date.now();
+  const timer = setInterval(() => {
+    if (APP) { Object.entries(prog).forEach(([f, p]) => say('PROG', f, Math.round(p * 100))); return; }
+    const line = Object.entries(prog).map(([f, p]) => `${f} ${Math.round(p * 100)}%`).join(' | ');
+    process.stdout.write(`\r  ${(line || 'preparing...').padEnd(70)}`);
+    if (line !== lastSig) { lastSig = line; lastChange = Date.now(); }
+    else if (Date.now() - lastChange > 60000) {
+      process.stdout.write(`\n  WARNING: 60s dhore kono progress nai. Ctrl+C diye CONC=1 ba BROWSER_GPU=false korun.\n`);
+      lastChange = Date.now();
+    }
+  }, 1000);
+
+  const worker = async () => {
+    const browser = await puppeteer.launch({ headless: true, args: launchArgs });
+    try {
+      while (queue.length) {
+        const f = queue.shift();
+        try { await convert(browser, f, inDir, outDir); }
+        catch (e) {
+          console.log(`\n  ${f}: FAILED - ${e.message}\n`);
+          say('FAIL', f, String(e.message).replace(/\s+/g, ' ').slice(0, 300));
+        }
+      }
+    } finally { await browser.close().catch(() => {}); }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(CONC, files.length)) }, worker));
+  clearInterval(timer);
+  console.log(`\nAll done in ${((Date.now() - T0) / 60000).toFixed(1)} min. Check the output folder.`);
+})();
+'''
+
+
+def anim_rendered_dir(outd):
+    return outd + ANIM_RENDERED_SUFFIX
+
+
+def anim_num_files(d, exts):
+    """Folder er serial number file gulo -> {num: path}. exts jemon (".html", ".htm")."""
+    res = {}
+    try:
+        for fn in sorted(os.listdir(d)):
+            m = _ANIM_DONE_RE.match(fn)
+            p = os.path.join(d, fn)
+            if m and fn.lower().endswith(exts) and os.path.isfile(p) and os.path.getsize(p) > 0:
+                res.setdefault(int(m.group(1)), p)
+    except Exception:
+        pass
+    return res
+
+
+def anim_render_plan(outd, bad=()):
+    """-> (copies [(num, src, dst)], renders [(num, src, dst)], age-i rendered koyta).
+    Claude er download kora mp4 thakle render na kore copy. `bad` (animate thik na) number baad.
+    Source file rendered video er cheye notun hole (Fix fails er por) abar hobe."""
+    rdir = anim_rendered_dir(outd)
+    mp4s = anim_num_files(outd, (".mp4",))
+    htmls = anim_num_files(outd, (".html", ".htm"))
+    copies, renders, have = [], [], 0
+    for num in sorted(set(mp4s) | set(htmls)):
+        if num in bad:
+            continue
+        src = mp4s.get(num) or htmls[num]
+        stem = os.path.splitext(os.path.basename(src))[0]
+        dst = os.path.join(rdir, stem + ".mp4")
+        try:
+            if os.path.getsize(dst) > 0 and os.path.getmtime(dst) >= os.path.getmtime(src) - 2:
+                have += 1
+                continue
+        except OSError:
+            pass
+        (copies if num in mp4s else renders).append((num, src, dst))
+    return copies, renders, have
+
+
+def anim_rendered_nums(outd):
+    """Rendered folder e kon kon number er video ache -> set. Disk theke dekhe, tai restart-e-o thake.
+    Source (html/mp4) video er cheye notun hole oi number 'rendered na' (anim_render_plan er moto-i niyom)."""
+    res = set()
+    if not outd:
+        return res
+    rdir = anim_rendered_dir(outd)
+    if not os.path.isdir(rdir):
+        return res
+    mp4s = anim_num_files(outd, (".mp4",))
+    htmls = anim_num_files(outd, (".html", ".htm"))
+    for num in set(mp4s) | set(htmls):
+        src = mp4s.get(num) or htmls[num]
+        stem = os.path.splitext(os.path.basename(src))[0]
+        dst = os.path.join(rdir, stem + ".mp4")
+        try:
+            if os.path.getsize(dst) > 0 and os.path.getmtime(dst) >= os.path.getmtime(src) - 2:
+                res.add(num)
+        except OSError:
+            pass
+    return res
+
+
+def anim_unzip_strip(zp, dest):
+    """zip er prothom (top) folder bad diye dest e extract. Windows er 260-char path limit er jonno long-path prefix lagay."""
+    def lp(x):
+        x = os.path.abspath(x)
+        return "\\\\?\\" + x if os.name == "nt" and not x.startswith("\\\\?\\") else x
+    shutil.rmtree(lp(dest), ignore_errors=True)
+    os.makedirs(lp(dest), exist_ok=True)
+    with zipfile.ZipFile(zp) as z:
+        for m in z.infolist():
+            parts = [x for x in m.filename.split("/")[1:] if x]
+            if not parts:
+                continue
+            dst = os.path.join(dest, *parts)
+            if m.is_dir():
+                os.makedirs(lp(dst), exist_ok=True)
+                continue
+            os.makedirs(lp(os.path.dirname(dst)), exist_ok=True)
+            with z.open(m) as src_f, open(lp(dst), "wb") as out_f:
+                shutil.copyfileobj(src_f, out_f)
+
+
+def anim_kill_tree(proc):
+    """Node + tar Chrome / ffmpeg shob bondho."""
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], creationflags=NOWIN,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        else:
+            import signal
+            os.killpg(proc.pid, signal.SIGKILL)
+    except Exception:
+        pass
+    try:
+        proc.kill()
+    except Exception:
+        pass
+
+
+class AnimRenderer:
+    """Ekadhik box serially render kore (background thread). UI chhoy na — shudhu log ar queue.
+    jobs = [{"bid", "name", "out", "bad": set()}]"""
+
+    def __init__(self, jobs, log):
+        self.jobs, self.log = jobs, log
+        self.q = queue.Queue()                 # (bid, num|None, state, info)
+        self.stop = threading.Event()
+        self.proc = None
+        self.done = self.failed = 0
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def cancel(self):
+        self.stop.set()
+        anim_kill_tree(self.proc)
+
+    def _popen(self, cmd, cwd):
+        self.proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
+                                     creationflags=NOWIN, start_new_session=(os.name != "nt"))
+        if self.stop.is_set():
+            anim_kill_tree(self.proc)
+        return self.proc
+
+    def _say(self, msg):
+        """download_file er progress/log. Stop dile download-o bondho hoye jay."""
+        if self.stop.is_set():
+            raise RuntimeError("stopped")
+        self.log(str(msg).strip(), "warn")
+
+    def _ensure_ffmpeg(self):
+        """FFmpeg na thakle Windows e auto download (shudhu prothombar)."""
+        add_ffmpeg_path()
+        if shutil.which("ffmpeg"):
+            return
+        if os.name != "nt":
+            raise RuntimeError("FFmpeg paoa jayni \u2014 install koro (Mac: brew install ffmpeg, Linux: apt install ffmpeg)")
+        self.log("Render: FFmpeg nei \u2014 auto download hocche (shudhu prothombar)\u2026", "warn")
+        ok = install_ffmpeg(self._say, lambda pc: None)
+        add_ffmpeg_path()
+        if not ok or not shutil.which("ffmpeg"):
+            raise RuntimeError("FFmpeg auto install hoyni \u2014 internet check koro, ba app theke FFmpeg install koro")
+
+    @staticmethod
+    def _node_ok(node):
+        """Puppeteer er jonno Node 18+ lage."""
+        try:
+            out = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=25,
+                                 creationflags=NOWIN).stdout.strip()
+            return int(out.lstrip("v").split(".")[0]) >= 18
+        except Exception:
+            return False
+
+    def _use_node(self, node):
+        """Node er folder PATH er shamne boshay (npm.cmd node khuje pay) -> (node, npm)."""
+        d = os.path.dirname(node)
+        cur = os.environ.get("PATH", "").split(os.pathsep)
+        if d not in cur:
+            os.environ["PATH"] = os.pathsep.join([d] + cur)
+        npm = shutil.which("npm")
+        if not npm:
+            for nm in ("npm.cmd", "npm"):
+                if os.path.isfile(os.path.join(d, nm)):
+                    npm = os.path.join(d, nm)
+                    break
+        return node, npm
+
+    def _ensure_nodejs(self):
+        """Node 18+ system e thakle seta; nahole portable Node auto download (admin lage na, PC te install hoy na)."""
+        exe = "node.exe" if os.name == "nt" else "node"
+        cands = [shutil.which("node"), os.path.join(ANIM_NODE_DIR, exe)]
+        if os.name == "nt":
+            for pf in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
+                if pf:
+                    cands.append(os.path.join(pf, "nodejs", exe))
+        for c in cands:
+            if c and os.path.isfile(c) and self._node_ok(c):
+                return self._use_node(c)
+        if os.name != "nt":
+            raise RuntimeError("Node.js 18+ paoa jayni \u2014 nodejs.org theke install kore app abar kholo")
+        self.log("Render: Node.js nei \u2014 auto download hocche (shudhu prothombar, ~30 MB)\u2026", "warn")
+        arch = "arm64" if os.environ.get("PROCESSOR_ARCHITECTURE", "").upper() == "ARM64" else "x64"
+        ver = None
+        try:
+            req = urllib.request.Request("https://nodejs.org/dist/index.json", headers={"User-Agent": "Mozilla/5.0 AIVideoEditor"})
+            with urllib.request.urlopen(req, timeout=25, context=_ssl_ctx(False)) as r:
+                for it in json.loads(r.read().decode("utf-8")):
+                    if it.get("lts") and f"win-{arch}-zip" in (it.get("files") or []):
+                        ver = it["version"]
+                        break
+        except Exception as e:
+            self.log(f"Node version list ana jayni ({e}) \u2014 fixed version dhorchi", "warn")
+        ver = ver or "v22.12.0"
+        url = f"https://nodejs.org/dist/{ver}/node-{ver}-win-{arch}.zip"
+        os.makedirs(ANIM_RENDER_DIR, exist_ok=True)
+        zp = os.path.join(ANIM_RENDER_DIR, "node_download.zip")
+        tmpd = ANIM_NODE_DIR + "_new"
+        try:
+            self.log(f"Render: Node.js {ver} download: {url}", "warn")
+            download_file(url, zp, self._say, lambda pc: None)
+            self.log("Render: Node.js extract hocche\u2026", "warn")
+            anim_unzip_strip(zp, tmpd)
+            if not os.path.isfile(os.path.join(tmpd, "node.exe")):
+                raise RuntimeError("Node zip e node.exe paoa jayni")
+            shutil.rmtree("\\\\?\\" + os.path.abspath(ANIM_NODE_DIR), ignore_errors=True)
+            os.replace(tmpd, ANIM_NODE_DIR)
+        except Exception as e:
+            if self.stop.is_set():
+                raise
+            raise RuntimeError(f"Node.js auto install hoyni ({e}) \u2014 nodejs.org theke manually install koro")
+        finally:
+            try:
+                if os.path.exists(zp):
+                    os.remove(zp)
+            except Exception:
+                pass
+            shutil.rmtree("\\\\?\\" + os.path.abspath(tmpd), ignore_errors=True)
+        node = os.path.join(ANIM_NODE_DIR, exe)
+        if not self._node_ok(node):
+            raise RuntimeError("Download kora Node.js cholche na")
+        self.log(f"Render: Node.js {ver} ready", "ok")
+        return self._use_node(node)
+
+    def _ensure_node(self):
+        """-> node.exe path. FFmpeg / Node.js / Puppeteer / Chrome kichu na thakle prothombar nijei download-install kore."""
+        self._ensure_ffmpeg()
+        node, npm = self._ensure_nodejs()
+        os.makedirs(ANIM_RENDER_DIR, exist_ok=True)
+        atomic_write(os.path.join(ANIM_RENDER_DIR, "convert.js"), ANIM_CONVERT_JS)
+        mark = os.path.join(ANIM_RENDER_DIR, ".installed")      # adhura install dhorar jonno
+        if not os.path.isfile(mark):
+            if not npm:
+                raise RuntimeError("npm paoa jayni \u2014 Node.js abar install koro")
+            self.log("Render: Puppeteer install hocche (shudhu prothombar, koyek minute lagte pare)\u2026", "warn")
+            pkg = os.path.join(ANIM_RENDER_DIR, "package.json")
+            if not os.path.isfile(pkg):
+                atomic_write(pkg, '{"name": "anim-renderer", "private": true}')
+            p = self._popen([npm, "install", "puppeteer"], ANIM_RENDER_DIR)
+            tail = collections.deque(p.stdout, maxlen=8)
+            if p.wait() != 0:
+                raise RuntimeError("Puppeteer install fail: " + " ".join(x.strip() for x in tail))
+            # notun npm install-script atkate pare, tai Chrome download alada vabe nishchit kora
+            p = self._popen([npm, "exec", "--", "puppeteer", "browsers", "install", "chrome"], ANIM_RENDER_DIR)
+            tail = collections.deque(p.stdout, maxlen=8)
+            if p.wait() != 0:
+                raise RuntimeError("Render-er Chrome download fail: " + " ".join(x.strip() for x in tail))
+            atomic_write(mark, "ok")
+        return node
+
+    def _result(self, bid, num, ok, why=""):
+        if ok:
+            self.done += 1
+        else:
+            self.failed += 1
+        self.q.put((bid, num, "done" if ok else "fail", why))
+
+    def _run(self):
+        for job in self.jobs:
+            if self.stop.is_set():
+                break
+            try:
+                self._run_box(job)
+            except Exception as e:
+                if self.stop.is_set():             # Stop deyar karone process morle seta error na
+                    break
+                self.failed += 1
+                self.log(f"Render [{job['name']}] error: {e}", "err")
+                self.q.put((job["bid"], None, "error", str(e)))
+
+    def _run_box(self, job):
+        bid, name, outd = job["bid"], job["name"], job["out"]
+        copies, renders, have = anim_render_plan(outd, job.get("bad") or ())
+        if not copies and not renders:
+            self.log(f"Render [{name}]: notun kichu nei ({have} ta age-i rendered)", "info")
+            return
+        rdir = anim_rendered_dir(outd)
+        os.makedirs(rdir, exist_ok=True)
+        self.log(f"Render [{name}]: {len(renders)} ta HTML render, {len(copies)} ta mp4 copy"
+                 + (f", {have} ta age-i done" if have else ""), "ok")
+        for num, src, dst in copies:
+            if self.stop.is_set():
+                return
+            try:
+                shutil.copy2(src, dst + ".part")
+                os.replace(dst + ".part", dst)
+                self._result(bid, num, True)
+                self.log(f"Render [{name}] {num}: mp4 age thekei chilo \u2014 copy kora holo", "ok")
+            except Exception as e:
+                self._result(bid, num, False, str(e))
+                self.log(f"Render [{name}] {num}: copy fail \u2014 {e}", "err")
+        if not renders or self.stop.is_set():
+            return
+        node = self._ensure_node()
+        for _n, _s, dst in renders:            # purono video muchhi, nahole convert.js skip korbe
+            if os.path.exists(dst):
+                os.remove(dst)
+        pending = {os.path.basename(s): (n, d) for n, s, d in renders}
+        p = self._popen([node, os.path.join(ANIM_RENDER_DIR, "convert.js"), "--app",
+                         "--in", outd, "--out", rdir, "--only", ",".join(pending)], ANIM_RENDER_DIR)
+        tail = collections.deque(maxlen=8)
+        for line in p.stdout:
+            line = line.strip()
+            if not line.startswith("@@"):
+                if line:
+                    tail.append(line)
+                continue
+            a = line[2:].split("\t")
+            if len(a) < 2 or a[1] not in pending:
+                continue
+            num = pending[a[1]][0]
+            if a[0] == "START":
+                self.q.put((bid, num, "run", 0))
+            elif a[0] == "PROG" and len(a) > 2:
+                self.q.put((bid, num, "run", a[2]))
+            elif a[0] == "DONE":
+                pending.pop(a[1])
+                self._result(bid, num, True)
+                self.log(f"Render [{name}] {num}: done", "ok")
+            elif a[0] == "FAIL":
+                pending.pop(a[1])
+                why = a[2] if len(a) > 2 else ""
+                self._result(bid, num, False, why)
+                self.log(f"Render [{name}] {num}: FAIL \u2014 {why}", "err")
+        p.wait()
+        if self.stop.is_set():
+            return
+        for num, _d in pending.values():       # node majhpothe bondho hoye gele
+            self._result(bid, num, False, " | ".join(tail))
+        if pending:
+            self.log(f"Render [{name}]: {len(pending)} ta hoyni \u2014 " + " | ".join(tail), "err")
 
 
 class AnimStop(Exception):
@@ -26335,6 +27062,7 @@ class Tab3Anim(tk.Frame):
         self.nav, self.pages = {}, {}
         self._jobs = {}
         self._hub = None
+        self._rnd = None                 # cholte thaka AnimRenderer
         self._logq = queue.Queue()
         self._statq = queue.Queue()
         self._chkq = queue.Queue()       # "Check animations" er result
@@ -26344,6 +27072,8 @@ class Tab3Anim(tk.Frame):
         self._spin = 0
         self._bidn = 0
         os.makedirs(ANIM_BASE, exist_ok=True)
+        self.auto_render = tk.StringVar(value="1" if self._load_render_cfg() else "0")
+        self.auto_render.trace_add("write", self._save_render_cfg)
 
         self.side = tk.Frame(self, bg=SIDE, width=96)
         self.side.pack(side="left", fill="y")
@@ -26439,18 +27169,19 @@ class Tab3Anim(tk.Frame):
         bar = tk.Frame(f, bg=BG)
         bar.pack(fill="x", padx=22, pady=(0, 8))
         mkbtn(bar, "\uff0b  Add prompts", lambda: self._add_box(), "primary", pady=6, padx=16).pack(side="left")
+        mktoggle(bar, "\U0001f39e Render", self.auto_render, bg=BG).pack(side="left", padx=(14, 0))
         self.cnt_lbl = mklabel(bar, "", 9, MUTED, bg=BG)
         self.cnt_lbl.pack(side="left", padx=12)
         mkbtn(bar, "\U0001f4c2 Open folder", self._open_out, "ghost", pady=3, padx=12).pack(side="right")
         mkbtn(bar, "\U0001f4c1 Select folder", self._pick_out, "ghost", pady=3, padx=12).pack(side="right", padx=6)
         self.out_lbl = mklabel(f, "", 9, MUTED, anchor="w")
-        self.out_lbl.pack(fill="x", padx=24, pady=(0, 4))
         self._out_sync()
-        mklabel(f, "\u2630 handle dhore upor-niche tano (upor er box er kaj age) \u00b7 .txt box e drop korle oi box e boshbe, "
-                   "baire drop korle notun box hobe", 9, MUTED, anchor="w").pack(fill="x", padx=24, pady=(0, 6))
         mklabel(f, "\u26aa baki  \u00b7  \U0001f552 queue  \u00b7  \u23f3 cholche  \u00b7  \u2705 done  \u00b7  "
                    "\u274c fail / animate thik na (Fix fails e abar hobe)  \u00b7  "
                    "\U0001f6ab limit-e generate hoy ni (manually koro, Fix fails skip korbe)",
+                9, MUTED, anchor="w").pack(fill="x", padx=24, pady=(0, 2))
+        mklabel(f, "\U0001f39e Render chip (chhoto, 2nd shari): \u26aa render hoyni  \u00b7  \U0001f552 queue  \u00b7  \u23f3 render cholche  \u00b7  "
+                   "\U0001f39e rendered ('<box> rendered' folder e)  \u00b7  \u274c render fail",
                 9, MUTED, anchor="w").pack(fill="x", padx=24, pady=(0, 6))
         self.sf = ScrollFrame(f)
         self.sf.pack(fill="both", expand=True, padx=(22, 10), pady=(0, 14))
@@ -26473,7 +27204,7 @@ class Tab3Anim(tk.Frame):
     def _save_prompts(self):
         data = [{"name": b["name"].get(), "text": b["txt"].get("1.0", "end-1c"), "color": b["color"],
                  "fail": sorted(b["fail"]), "imp": sorted(b["imp"]), "bad": sorted(b["bad"]),
-                 "sel": bool(b["sel"].get())}
+                 "rfail": sorted(b["rfail"]), "sel": bool(b["sel"].get())}
                 for b in self.boxes]
         os.makedirs(ANIM_BASE, exist_ok=True)
         atomic_write(ANIM_PROMPTS, json.dumps(data, ensure_ascii=False, indent=1))
@@ -26519,11 +27250,12 @@ class Tab3Anim(tk.Frame):
         self._bidn += 1
         box = {"frame": fr, "name": tk.StringVar(value=name or self._free_name()), "color": ci,
                "id": self._bidn, "live": {}, "disk": set(), "bad": set(), "fail": set(), "imp": set(),
-               "nums": [], "sig": None}
+               "nums": [], "sig": None,
+               "rdisk": set(), "rfail": set(), "rlive": {}, "rpct": {}, "rplan": []}   # render er state
         mk = marks if isinstance(marks, dict) else {}
         box["sel"] = tk.BooleanVar(value=bool(mk.get("sel", False)))     # tick deya box e-i Start kaj korbe
         box["sel"].trace_add("write", lambda *a: (self._changed(), self._refresh_info()))
-        for k_ in ("fail", "imp", "bad"):       # ager run er ❌ / 🚫 mark file theke ferot ashe
+        for k_ in ("fail", "imp", "bad", "rfail"):       # ager run er ❌ / 🚫 mark file theke ferot ashe
             try:
                 box[k_] = {int(x) for x in (mk.get(k_) or [])}
             except Exception:
@@ -26549,7 +27281,7 @@ class Tab3Anim(tk.Frame):
             w.bind("<ButtonPress-1>", lambda e, b=box: self._drag_start(b))
             w.bind("<B1-Motion>", self._drag_move)
             w.bind("<ButtonRelease-1>", self._drag_end)
-        ent = mkentry(hd, box["name"], width=32)
+        ent = mkentry(hd, box["name"], width=20)
         ent.configure(highlightcolor=col)
         ent.pack(side="left", ipady=3)
         box["cnt"] = mklabel(hd, "", 9, MUTED, bg=PANEL)
@@ -26557,7 +27289,8 @@ class Tab3Anim(tk.Frame):
         mkbtn(hd, "\U0001f5d1 Delete", lambda b=box: self._delete_box(b), "ghost", pady=2, padx=10).pack(side="right")
         mkbtn(hd, "\U0001f4c4 Load .txt", lambda b=box: self._load_file_into(b), "ghost", pady=2, padx=10).pack(side="right", padx=5)
         mkbtn(hd, "\u21e7 Top", lambda b=box: self._move_top(b), "ghost", pady=2, padx=10).pack(side="right")
-        mkbtn(hd, "\U0001f4c2 Open file", lambda b=box: self._open_box_dir(b), "ghost", pady=2, padx=10).pack(side="right", padx=5)
+        mkbtn(hd, "\U0001f3ac Open video", lambda b=box: self._open_video_dir(b), "ghost", pady=2, padx=10).pack(side="right", padx=(0, 5))
+        mkbtn(hd, "\U0001f4c2 Open HTML", lambda b=box: self._open_box_dir(b), "ghost", pady=2, padx=10).pack(side="right", padx=5)
 
         tw = tk.Frame(fr, bg=PANEL)
         tw.pack(fill="x", padx=12, pady=(0, 6))
@@ -26579,8 +27312,16 @@ class Tab3Anim(tk.Frame):
             stt.bind(ev, lambda e: (self.sf._wheel(e), "break")[1])
         stt.bind("<Configure>", lambda e, b=box: self.after_idle(lambda: self._fit_status(b)))
         box["stt"] = stt
+        # render status: HTML chip er niche chhoto (font 7) chip shari. Number thakle-i dekhay (_rnd_status)
+        box["rsum"] = mklabel(sw, "", 8, MUTED, bg=PANEL, anchor="w")
+        rstt = tk.Frame(sw, bg=PANEL)
+        for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            rstt.bind(ev, lambda e: (self.sf._wheel(e), "break")[1])
+        rstt.bind("<Configure>", lambda e, b=box: self.after_idle(lambda: self._fit_rstatus(b)))
+        box["rstt"] = rstt
         act = tk.Frame(sw, bg=PANEL)
         act.pack(fill="x", pady=(8, 0))
+        box["act"] = act
         box["chk_btn"] = mkbtn(act, "\u2714 Check animations", lambda b=box: self._check_box(b), "ghost", pady=3, padx=12)
         box["chk_btn"].pack(side="left")
         box["fix_btn"] = mkbtn(act, "\U0001f527 Fix fails", lambda b=box: self._fix_fails(b), "ghost", pady=3, padx=12)
@@ -26589,6 +27330,8 @@ class Tab3Anim(tk.Frame):
         box["fixlim_btn"].pack(side="left")
         box["fixall_btn"] = mkbtn(act, "\U0001f527 Fix fails + limit", lambda b=box: self._fix_fails(b, "all"), "ghost", pady=3, padx=10)
         box["fixall_btn"].pack(side="left", padx=6)
+        box["render_btn"] = mkbtn(act, "\U0001f39e Render", lambda b=box: self._render_box(b), "ghost", pady=3, padx=10)
+        box["render_btn"].pack(side="left", padx=(0, 6))
         box["chk_lbl"] = mklabel(act, "", 9, MUTED, bg=PANEL)
         box["chk_lbl"].pack(side="left", padx=8)
         sb.bind("<Button-1>", lambda e, s_=sb, t=txt: self._sb_click(e, s_, t))
@@ -26670,7 +27413,7 @@ class Tab3Anim(tk.Frame):
 
     def _out_sync(self):
         self.out_lbl.configure(text="\U0001f4c1 Output folder: " + self._outb +
-                                    "   (prottek box er nam e ekta folder, tar vitore HTML)")
+                                    "   (prottek box er nam e ekta folder, tar vitore HTML; video '<box> rendered' folder e)")
 
     def _pick_out(self):
         init = self._outb if os.path.isdir(self._outb) else None
@@ -26707,18 +27450,270 @@ class Tab3Anim(tk.Frame):
             pass
         open_path(d)
 
+    def _open_video_dir(self, box):
+        d = self._out_dirs().get(box["id"])
+        if not d:
+            return
+        d = anim_rendered_dir(d)
+        try:
+            os.makedirs(d, exist_ok=True)
+        except Exception as e:
+            self.app.note(f"Folder khola jayni: {e}", BAD)
+            return
+        open_path(d)
+
+    # ───── render (HTML -> MP4) ─────
+    def _load_render_cfg(self):
+        try:
+            return bool(json.loads(self._rd(ANIM_RENDER_CFG) or "{}").get("auto"))
+        except Exception:
+            return False
+
+    def _save_render_cfg(self, *_):
+        try:
+            os.makedirs(ANIM_BASE, exist_ok=True)
+            atomic_write(ANIM_RENDER_CFG, json.dumps({"auto": self.auto_render.get() == "1"}))
+        except Exception:
+            pass
+
+    def _render_box(self, box):
+        """Box er 'Render' button. Ei box render e thakle button ta 'Stop render'."""
+        r = self._rnd
+        if r is not None and any(j["bid"] == box["id"] for j in r.jobs):
+            self._render_stop()
+            return
+        if self._hub is not None:
+            self.app.note("Generate cholche — HTML er kaj shesh hole Render chapo", WARN)
+            return
+        if self._chk_busy:
+            self.app.note("Check cholche — shesh hole Render chapo", WARN)
+            return
+        if r is not None:
+            self.app.note("Render cholche — shesh hole abar chapo", WARN)
+            return
+        self._flush()
+        self._status_refresh(box)
+        copies, renders, have = anim_render_plan(self._out_dirs().get(box["id"], ""), box["bad"])
+        if not copies and not renders:
+            messagebox.showinfo("Render", f"Shob video age-i rendered ({have} ta)." if have else
+                                "Render korar moto kono HTML nei.", parent=self.app)
+            return
+        self._render_start([box])
+
+    def _render_pending(self, boxes):
+        """Dewa box gulor moddhe jegulote render/copy baki ache. -> [(box, koyta file)]"""
+        outs = self._out_dirs()
+        res = []
+        for b in boxes:
+            self._status_refresh(b, outs)          # bad list taja koro
+            copies, renders, _have = anim_render_plan(outs[b["id"]], b["bad"])
+            b["rplan"] = sorted(n for n, _s, _d in copies + renders)      # queued chip er jonno
+            if copies or renders:
+                res.append((b, len(copies) + len(renders)))
+        return res
+
+    def _render_start(self, boxes, power_after=False):
+        """Dewa box gulo upor theke serially render. Shuru holo kina return kore.
+        power_after=True: render shesh hole (Stop na dile) 'sob kaj shesh hole' (shutdown/sleep) cholbe."""
+        if self._rnd is not None:
+            self.app.note("Render cholche — shesh hole abar chapo", WARN)
+            return False
+        pending = self._render_pending(boxes)
+        if not pending:
+            return False
+        outs = self._out_dirs()
+        jobs = []
+        for b, _n in pending:
+            jobs.append({"bid": b["id"], "name": b["name"].get().strip() or anim_safe(""),
+                         "out": outs[b["id"]], "bad": set(b["bad"])})
+            b["chk_lbl"].configure(text="\U0001f39e Render queue…", fg=MUTED)
+        r = AnimRenderer(jobs, self._log)
+        r.counts = {}                                        # bid -> [done, fail]
+        r.plan = {b["id"]: n for b, n in pending}            # bid -> mot file
+        r.handled = {}                                       # bid -> koyta file er kaj shesh
+        r.cur = None                                         # (bid, num, percent) ekhon cholche
+        r.power_after = power_after
+        self._rnd = r
+        for b, _n in pending:                                # shob number 'queued' chip
+            b["rlive"] = {n: "queued" for n in b.get("rplan", ())}
+            b["rpct"] = {}
+            self._rnd_status(b)
+        self.pbar["value"] = 0
+        self._render_ui(True)
+        r.start()
+        return True
+
+    def _auto_render(self, bids, power_after):
+        """Upor er 'Render' toggle ON thakle: dewa box id gulo (ekhonkar UI order e) render. Shuru holo kina."""
+        boxes = [b for b in self.boxes if b["id"] in bids]
+        if not boxes or not self._render_pending(boxes):
+            return False
+        self._log("Render ON — HTML er kaj shesh, ekhon video render shuru", "ok")
+        return self._render_start(boxes, power_after=power_after)
+
+    def _render_stop(self):
+        r = self._rnd
+        if r is None or r.stop.is_set():
+            return
+        self._log("Render stop dewa hoyeche — bondho hocche…", "warn")
+        self.run_lbl.configure(text="Render stopping…", fg=WARN)
+        self.stop_btn.configure(state="disabled")
+        for j in r.jobs:
+            b = next((x for x in self.boxes if x["id"] == j["bid"]), None)
+            if b is not None:
+                b["render_btn"].configure(state="disabled")
+        r.cancel()
+
+    def _render_ui(self, on):
+        """Render cholar shomoy: START bondho, STOP = 'STOP RENDER', job er box e 'Stop render' button."""
+        self.start_btn.configure(state="disabled" if on else "normal")
+        self.stop_btn.configure(state="normal" if on else "disabled",
+                                text="■  STOP RENDER" if on else "■  STOP")
+        ids = {j["bid"] for j in self._rnd.jobs} if (on and self._rnd is not None) else set()
+        for b in self.boxes:
+            if b["id"] in ids:
+                b["render_btn"].configure(text="■ Stop render", state="normal")
+            else:
+                b["render_btn"].configure(text="\U0001f39e Render", state="normal")
+        if on:
+            self.run_lbl.configure(text="\U0001f39e Render shuru hocche…", fg=ACCENT)
+
+    def _render_clean_parts(self, r):
+        """Cancel er por adhura *.mp4.part file muchhe dey."""
+        for j in r.jobs:
+            rdir = anim_rendered_dir(j["out"])
+            try:
+                names = os.listdir(rdir)
+            except OSError:
+                continue
+            for fn in names:
+                if not fn.lower().endswith(".mp4.part"):
+                    continue
+                for _ in range(5):                  # Windows e process morar por o file ektu lock thakte pare
+                    try:
+                        os.remove(os.path.join(rdir, fn))
+                        break
+                    except FileNotFoundError:
+                        break
+                    except OSError:
+                        time.sleep(0.1)
+
+    def _render_progress(self, r):
+        """Start page er run_lbl + progress bar."""
+        total = max(1, sum(r.plan.values()))
+        done = sum(r.handled.values())
+        frac, extra = 0.0, ""
+        if r.cur:
+            _bid, _num, pct = r.cur
+            try:
+                frac = max(0.0, min(1.0, float(pct) / 100.0))
+            except (TypeError, ValueError):
+                frac = 0.0
+            extra = f"  ·  {int(frac * 100)}%"      # kon box/number ta box er niche dekhay
+        self.pbar["value"] = min(100.0, (done + frac) * 100.0 / total)
+        if r.stop.is_set():
+            return
+        if not done and not r.cur:
+            return                                   # "Render shuru hocche" (prothombar install) lekha thakbe
+        fail = f"  ·  Fail {r.failed}" if r.failed else ""
+        self.run_lbl.configure(text=f"\U0001f39e Render {done}/{total}{extra}{fail}", fg=ACCENT)
+
+    def _drain_render(self):
+        r = self._rnd
+        if r is None:
+            return
+        alive = r.thread.is_alive()               # drain er AGE dekhi, jate shesh message na haray
+        dirty, save = set(), False
+        try:
+            while True:
+                bid, num, st, info = r.q.get_nowait()
+                b = next((x for x in self.boxes if x["id"] == bid), None)
+                c = r.counts.setdefault(bid, [0, 0])
+                if st == "run":
+                    r.cur = (bid, num, info)
+                else:
+                    r.cur = None
+                    if st == "done":
+                        c[0] += 1
+                        r.handled[bid] = r.handled.get(bid, 0) + 1
+                    elif st == "fail":
+                        c[1] += 1
+                        r.handled[bid] = r.handled.get(bid, 0) + 1
+                    elif st == "error":
+                        c[1] += 1
+                        r.handled[bid] = r.plan.get(bid, 0)       # pura box er kaj ekhanei shesh
+                if b is None:
+                    continue
+                self._rnd_event(b, num, st, info)             # render chip state
+                dirty.add(b["id"])
+                if st != "run":
+                    save = True
+                if st == "run":
+                    text, color = f"\U0001f39e {num} render hocche {info}%", WARN
+                elif st == "error":
+                    text, color = f"\U0001f39e Render error: {str(info)[:80]}", BAD
+                else:
+                    text = f"\U0001f39e rendered {c[0]}" + (f"  ·  fail {c[1]}" if c[1] else "")
+                    color = BAD if c[1] else OK
+                b["chk_lbl"].configure(text=text, fg=color)
+        except queue.Empty:
+            pass
+        for b in self.boxes:
+            if b["id"] in dirty:
+                self._rnd_status(b)
+        if save:
+            self._sched("prompts", self._save_prompts)         # render fail mark file e save
+        if alive:
+            self._render_progress(r)
+            return
+        cancelled = r.stop.is_set()
+        self._rnd = None
+        if cancelled:
+            self._render_clean_parts(r)
+        ids = {j["bid"] for j in r.jobs}
+        for b in self.boxes:
+            if b["id"] in ids:                    # Stop / shesh er por kono chip queued ba running thakbe na
+                b["rlive"].clear()
+                b["rpct"].clear()
+        self._sched("prompts", self._save_prompts)
+        for b in self.boxes:
+            if b["id"] not in ids:
+                continue
+            cur = b["chk_lbl"].cget("text")
+            if cancelled and (cur.endswith("Render queue…") or "render hocche" in cur
+                              or r.handled.get(b["id"], 0) < r.plan.get(b["id"], 0)):
+                b["chk_lbl"].configure(text="\U0001f39e Render stop kora hoyeche", fg=WARN)
+            elif cur.endswith("Render queue…"):
+                b["chk_lbl"].configure(text="")
+        self._render_ui(False)
+        word = "stop hoyeche" if cancelled else "shesh"
+        self._log(f"Render {word} — done {r.done}, failed {r.failed}", "warn" if (r.failed or cancelled) else "ok")
+        self.pbar["value"] = self.pbar["value"] if cancelled else 100
+        self.run_lbl.configure(text=("Render stopped" if cancelled else f"Render shesh · {r.done} done") +
+                                    (f" · {r.failed} fail" if r.failed else ""),
+                               fg=WARN if (cancelled or r.failed) else OK)
+        self.app.note(f"Render {word}: done {r.done}, failed {r.failed}", WARN if (r.failed or cancelled) else OK)
+        self._status_all()
+        if r.power_after:
+            if not cancelled:
+                self.after(300, self._start_after_finish)
+            elif self._start_after_act() in ("shutdown", "sleep"):
+                self._log("Render stop kora hoyeche — tai PC shutdown/sleep hobe na", "warn")
+
     # ───── prompt status (box er niche) ─────
     _SPIN = "\u25d0\u25d3\u25d1\u25d2"
 
     def _out_dirs(self):
         """Prottek box er Output folder (box id -> path). _collect-o ekhan theke ney."""
-        seen, res = {}, {}
+        used, res = set(), {}              # used = box folder + tar "<box> rendered" folder er nam (lowercase)
         for b in self.boxes:
-            safe = anim_safe(b["name"].get())
-            k = seen.get(safe.lower(), 0)
-            seen[safe.lower()] = k + 1
-            if k:
-                safe = f"{safe} ({k + 1})"
+            safe0 = anim_safe(b["name"].get())
+            safe, k = safe0, 1
+            while safe.lower() in used or (safe + ANIM_RENDERED_SUFFIX).lower() in used:
+                k += 1
+                safe = f"{safe0} ({k})"
+            used.add(safe.lower())
+            used.add((safe + ANIM_RENDERED_SUFFIX).lower())
             res[b["id"]] = os.path.join(self._out_base(), safe)
         return res
 
@@ -26745,7 +27740,10 @@ class Tab3Anim(tk.Frame):
         box["bad"] = box["bad"] & box["disk"]
         box["fail"] = (box["fail"] & nset) - box["disk"]
         box["imp"] = (box["imp"] & nset) - box["disk"]
+        box["rdisk"] = anim_rendered_nums(outs.get(box["id"], ""))      # disk theke rendered (restart-e-o thake)
+        box["rfail"] = (box["rfail"] & nset) - box["rdisk"]             # render hoye gele fail mark muche jay
         self._render_status(box)
+        self._rnd_status(box)
 
     def _status_all(self):
         outs = self._out_dirs()
@@ -26826,6 +27824,131 @@ class Tab3Anim(tk.Frame):
         except Exception:
             pass
 
+    def _rstate(self, box, n):
+        lv = box["rlive"].get(n)
+        if lv in ("run", "queued"):
+            return lv
+        if n in box["rdisk"] or lv == "done":
+            return "done"
+        if lv == "fail" or n in box["rfail"]:
+            return "fail"
+        return "idle"
+
+    def _rnd_event(self, box, num, st, info):
+        """AnimRenderer er event -> render chip state. 'error' (num=None) = pura box fail."""
+        if st == "run":
+            box["rlive"][num] = "run"
+            box["rpct"][num] = info
+        elif st == "done":
+            box["rlive"][num] = "done"
+            box["rpct"].pop(num, None)
+            box["rfail"].discard(num)
+            box["rdisk"].add(num)
+        elif st == "fail":
+            box["rlive"][num] = "fail"
+            box["rpct"].pop(num, None)
+            box["rfail"].add(num)
+            box["rdisk"].discard(num)
+        elif st == "error":
+            for n, s_ in list(box["rlive"].items()):
+                if s_ in ("queued", "run"):
+                    box["rlive"][n] = "fail"
+                    box["rfail"].add(n)
+            box["rpct"].clear()
+
+    def _rnd_status(self, box, force=False):
+        """Render chip: HTML chip er moto-i kintu chhoto (font 7). Prottek number = ekta chip, niche summary line."""
+        nums = box["nums"]
+        t, sm = box.get("rstt"), box.get("rsum")
+        if t is None or sm is None:
+            return
+        if bool(nums) != bool(box.get("rvis")):                 # number na thakle render shari lukiye rakhi
+            box["rvis"] = bool(nums)
+            if nums:
+                sm.pack(fill="x", pady=(6, 2), before=box["act"])
+                t.pack(fill="x", before=box["act"])
+            else:
+                sm.pack_forget()
+                t.pack_forget()
+        st = [self._rstate(box, n) for n in nums]
+        frame = self._spin // 2 % 2
+        pcts = tuple(sorted(str(v) for v in box["rpct"].values()))
+        sig = (tuple(nums), tuple(st), frame if "run" in st else 0, pcts)
+        if not force and sig == box.get("rsig"):
+            return
+        prev, box["rsig"] = box.get("rsig"), sig
+        chips = box.setdefault("rchips", {})
+        if prev is None or prev[0] != tuple(nums):
+            for w in list(chips.values()):
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+            chips.clear()
+            box["rcs"] = {}
+            box["rlaid"] = None
+            for n in nums:
+                lb = tk.Label(t, text="", font=(FONT, 7, "bold"), width=5, padx=1, pady=0, bd=0)
+                for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                    lb.bind(ev, lambda e: (self.sf._wheel(e), "break")[1])
+                chips[n] = lb
+        cs = box.setdefault("rcs", {})
+        sym = {"idle": "\u26aa", "queued": "\U0001f552", "run": ("\u23f3", "\u231b"),
+               "done": "\U0001f39e", "fail": "\u274c"}
+        col = {"idle": (PANEL2, MUTED), "queued": (PANEL2, FG), "run": (_mix(PANEL, WARN, 0.3), WARN),
+               "done": (_mix(PANEL, OK, 0.28), OK), "fail": (_mix(PANEL, BAD, 0.3), BAD)}
+        for n, s_ in zip(nums, st):
+            key = (s_, frame if s_ == "run" else 0)
+            if cs.get(n) == key:
+                continue
+            cs[n] = key
+            sy = sym[s_][frame] if s_ == "run" else sym[s_]
+            bg, fg = col[s_]
+            chips[n].configure(text=f"{sy} {n}", bg=bg, fg=fg)
+        d, r_, q_, f_ = st.count("done"), st.count("run"), st.count("queued"), st.count("fail")
+        i_ = st.count("idle")
+        parts = [f"\U0001f39e Render: {d}/{len(nums)} rendered"]
+        if r_:
+            pc = ""
+            for n, s_ in zip(nums, st):
+                if s_ == "run" and n in box["rpct"]:
+                    try:
+                        pc = f" {int(float(box['rpct'][n]))}%"
+                    except (TypeError, ValueError):
+                        pc = ""
+                    break
+            parts.append(f"\u23f3 {r_} cholche{pc}")
+        if q_:
+            parts.append(f"\U0001f552 {q_} queue")
+        if f_:
+            parts.append(f"\u274c {f_} render fail")
+        if i_:
+            parts.append(f"\u26aa {i_} render hoyni")
+        sm.configure(text="  \u00b7  ".join(parts) if nums else "",
+                     fg=BAD if f_ else (OK if (nums and d == len(nums)) else MUTED))
+        self._fit_rstatus(box)
+
+    def _fit_rstatus(self, box):
+        """Render chip gulo grid e sajay (_fit_status er moto)."""
+        t, chips = box.get("rstt"), box.get("rchips")
+        if t is None or not chips:
+            return
+        try:
+            w = t.winfo_width()
+            if w < 40:
+                return
+            cw = max(c.winfo_reqwidth() for c in chips.values()) + 3
+            cols = max(1, w // cw)
+            key = (cols, len(chips))
+            if box.get("rlaid") == key:
+                return
+            box["rlaid"] = key
+            for i, n in enumerate(box["nums"]):
+                if n in chips:
+                    chips[n].grid(row=i // cols, column=i % cols, padx=1, pady=1, sticky="w")
+        except Exception:
+            pass
+
     def _drain_stat(self):
         dirty = set()
         save = False
@@ -26838,6 +27961,8 @@ class Tab3Anim(tk.Frame):
                 b["live"][num] = st
                 if st == "done":
                     b["disk"].add(num)
+                    b["rfail"].discard(num)           # notun HTML -> purono render fail/mark ar thikbe na
+                    b["rlive"].pop(num, None)
                     b["fail"].discard(num)
                     b["imp"].discard(num)
                     b["bad"].discard(num)
@@ -26861,6 +27986,8 @@ class Tab3Anim(tk.Frame):
         for b in self.boxes:
             if b["id"] in dirty or (self._spin % 2 == 0 and "run" in b["live"].values()):
                 self._render_status(b, force=True)
+            if b["id"] in dirty or "run" in b["rlive"].values():
+                self._rnd_status(b)               # render chip er spinner
 
     # ───── reorder (drag) ─────
     def _drag_start(self, box):
@@ -26917,19 +28044,46 @@ class Tab3Anim(tk.Frame):
         except Exception:
             return None
 
+    def _box_rdir(self, box):
+        """Box er '<box> rendered' folder (shudhu Output base er vitore thakle ar ache), nahole None."""
+        try:
+            d = self._out_dirs().get(box["id"])
+            if not d:
+                return None
+            r = anim_rendered_dir(d)
+            if not os.path.isdir(r):
+                return None
+            base = os.path.normcase(os.path.abspath(self._out_base()))
+            rr = os.path.normcase(os.path.abspath(r))
+            if rr == base or not rr.startswith(base + os.sep):
+                return None
+            return r
+        except Exception:
+            return None
+
     def _delete_box(self, box):
         if self._hub is not None:
             messagebox.showinfo("Delete", "Start cholche — age STOP koro, tarpor box delete koro.", parent=self.app)
             return
+        if self._rnd is not None:
+            messagebox.showinfo("Delete", "Render cholche — shesh hole box delete koro.", parent=self.app)
+            return
         fdir = self._box_files_dir(box)
+        rdir = self._box_rdir(box)
         try:
             nfiles = len(os.listdir(fdir)) if fdir else 0
         except Exception:
             nfiles = 0
-        if box["txt"].get("1.0", "end-1c").strip() or nfiles:
+        try:
+            nrend = len(os.listdir(rdir)) if rdir else 0
+        except Exception:
+            nrend = 0
+        if box["txt"].get("1.0", "end-1c").strip() or nfiles or nrend:
             msg = f"'{box['name'].get()}' delete korbo?"
             if nfiles:
                 msg += f"\n\nOutput folder er {nfiles} ta file-o muchhe jabe:\n{fdir}"
+            if nrend:
+                msg += f"\n\nRendered video folder er {nrend} ta file-o muchhe jabe:\n{rdir}"
             if not messagebox.askyesno("Delete", msg, parent=self.app):
                 return
         self.boxes.remove(box)
@@ -26946,6 +28100,15 @@ class Tab3Anim(tk.Frame):
                 self.app.note("Box delete hoyeche kintu folder muchhte parini (file khola ache?)", WARN)
             else:
                 self.app.note(f"'{box['name'].get()}' + tar Output folder delete hoyeche", OK)
+        if rdir and os.path.isdir(rdir):
+            try:
+                rm_tree(rdir)
+            except Exception:
+                pass
+            if os.path.isdir(rdir):
+                self.app.note("Rendered video folder muchhte parini (file khola ache?)", WARN)
+            else:
+                self.app.note(f"'{box['name'].get()}' er rendered video folder-o delete hoyeche", OK)
         self._status_all()
 
     # ───── .txt load / drop ─────
@@ -27309,7 +28472,8 @@ class Tab3Anim(tk.Frame):
         self.run_lbl.pack(side="right", padx=6)
         self.info_lbl = mklabel(ctl, "", 9, MUTED, bg=PANEL, anchor="w", justify="left", wraplength=760)
         self.info_lbl.pack(fill="x", padx=14, pady=(0, 6))
-        self.pbar = SmoothBar(ctl, maximum=100, active=lambda: self._hub is not None)
+        self.pbar = SmoothBar(ctl, maximum=100,
+                              active=lambda: self._hub is not None or self._rnd is not None)
         self.pbar.pack(fill="x", padx=14, pady=(0, 12))
 
         lw = tk.Frame(f, bg=PANEL)
@@ -27399,6 +28563,7 @@ class Tab3Anim(tk.Frame):
             self._drain_log()
             self._drain_stat()
             self._drain_chk()
+            self._drain_render()
             self._lim_tick = getattr(self, "_lim_tick", 0) + 1
             if self._lim_tick % 25 == 0:
                 self._refresh_limits()
@@ -27447,14 +28612,22 @@ class Tab3Anim(tk.Frame):
             self.app.note(f"2D Animation: done {hub.done}, failed {hub.failed}", OK if not hub.failed else WARN)
         except Exception:
             pass
-        if not stopped and not left:
+        rendering = False
+        if not stopped and self.auto_render.get() == "1":
+            # kichu prompt fail / limit holeo jegulo hoyeche segulo render hobe (bad file _render_start baad dey)
+            try:
+                rendering = self._auto_render(getattr(hub, "box_ids", set()), power_after=not left)
+            except Exception as e:
+                self._log(f"Render shuru korte parini: {e}", "err")
+                return                       # render hoyni, tai PC shutdown/sleep-o na
+        if not rendering and not stopped and not left:
             self.after(300, self._start_after_finish)
 
     def _start_after_finish(self):
         act = self._start_after_act()
         if act not in ("shutdown", "sleep"):
             return
-        if self._hub is not None or self._chk_busy:       # onno kaj shuru hoye gele PC bondho korbe na
+        if self._hub is not None or self._chk_busy or self._rnd is not None:   # onno kaj shuru hoye gele PC bondho korbe na
             return
         name = VOICE_AFTER_LABELS[act]
         state = {"left": 60, "job": None, "dead": False}
@@ -27488,6 +28661,9 @@ class Tab3Anim(tk.Frame):
 
         def go():
             close()
+            if self._hub is not None or self._rnd is not None:      # countdown er moddhe notun kaj shuru hoyeche
+                self._log(f"Notun kaj cholche \u2014 tai {name} hobe na", "warn")
+                return
             self.after(500, lambda: self.app._voice_power(act))
 
         def tick():
@@ -27507,12 +28683,14 @@ class Tab3Anim(tk.Frame):
         tick()
 
     # ───── start / stop ─────
+    def _scope_ids(self, only=None):
+        """Ei run er box id: 'only' box, nahole tick deya shob box."""
+        if only is not None:
+            return {only["id"]}
+        return {b["id"] for b in self.boxes if b["sel"].get()}
+
     def _collect(self, only=None, regen=False, mode="fails"):
         profs = [p for p in self.chrome_profiles if os.path.isdir(p["dir"])]
-        if not profs:
-            messagebox.showwarning("Start", "Kono Chrome profile nei.\n\nChrome section e '\uff0b Add new chrome' chepe profile "
-                                            "baniye claude.ai e login koro.", parent=self.app)
-            return None
         if only is None and not any(b["sel"].get() for b in self.boxes):
             messagebox.showwarning("Start", "Kono prompt box e tick (Run) deoa nei.\n\nJe box gulo korte chao "
                                             "segulor 'Run' e tick dao, tarpor Start chapo.", parent=self.app)
@@ -27564,8 +28742,18 @@ class Tab3Anim(tk.Frame):
                     f"\n\n\U0001f6ab {nimp} ta prompt limit-e generate hoy ni \u2014 'Fix limit' ba 'Fix fails + limit' chapo."
                     if nimp else ""), parent=self.app)
             else:
-                messagebox.showinfo("Start", "Shob prompt-ei age thekei Output e ache (done).\n\nAbar notun kore korte chaile "
-                                             "Output folder er oi file gulo muchhe dao.", parent=self.app)
+                auto = self.auto_render.get() == "1"
+                # Render ON ar shob HTML age-i ache -> Chrome lage na, sorasori render
+                if auto and self._auto_render(self._scope_ids(only), power_after=True):
+                    return None
+                messagebox.showinfo("Start", "Shob prompt-ei age thekei Output e ache (done)." +
+                                    (" Render korar moto notun kichu-o nei." if auto else "") +
+                                    "\n\nAbar notun kore korte chaile Output folder er oi file gulo muchhe dao.",
+                                    parent=self.app)
+            return None
+        if not profs:
+            messagebox.showwarning("Start", "Kono Chrome profile nei.\n\nChrome section e '\uff0b Add new chrome' chepe profile "
+                                            "baniye claude.ai e login koro.", parent=self.app)
             return None
         return profs, tasks, skipped, nimp
 
@@ -27574,6 +28762,9 @@ class Tab3Anim(tk.Frame):
             return
         if self._chk_busy:
             self.app.note("Check cholche \u2014 shesh hole Start koro", WARN)
+            return
+        if self._rnd is not None:
+            self.app.note("Render cholche \u2014 shesh hole Start koro", WARN)
             return
         self._flush()
         got = self._collect(only, regen, mode)
@@ -27584,6 +28775,7 @@ class Tab3Anim(tk.Frame):
         hidden = bool(getattr(self.app, "_voice_chrome_hidden", False))
         hub = AnimHub(tasks, self.full_template(), hidden, self._logq)
         hub.skipped = skipped
+        hub.box_ids = self._scope_ids(only)          # shesh e 'Render' ON thakle ei box gulo render hobe
         hub.statq = self._statq
         hub.profs = list(profs)
         hub.fix_prompt = self.fix_text()
@@ -27632,6 +28824,9 @@ class Tab3Anim(tk.Frame):
             return
         if self._chk_busy:
             return
+        if self._rnd is not None:
+            self.app.note("Render cholche \u2014 shesh hole Fix fails chapo", WARN)
+            return
         self._flush()
         self._status_refresh(box)
         todo, nbad, nimp = self._fix_plan(box, mode)
@@ -27666,6 +28861,7 @@ class Tab3Anim(tk.Frame):
     def _stop(self):
         hub = self._hub
         if hub is None:
+            self._render_stop()                # generate cholche na — render cholle seta thamao
             return
         if not hub.draining.is_set():
             hub.draining.set()                 # notun prompt nibe na; submit kora gulo shesh hole Chrome bondho
@@ -27722,8 +28918,12 @@ class Tab3Anim(tk.Frame):
 
     # ───── Check animations (prottek box er button — shudhu oi box er file) ─────
     def _set_chk_buttons(self, enabled):
+        # render cholle job er box er render_btn 'Stop render' hoye thake — oita _render_ui er, ekhane chhoy na
+        busy = {j["bid"] for j in self._rnd.jobs} if self._rnd is not None else set()
         for b in self.boxes:
-            for k in ("chk_btn", "fix_btn", "fixlim_btn", "fixall_btn"):
+            for k in ("chk_btn", "fix_btn", "fixlim_btn", "fixall_btn", "render_btn"):
+                if k == "render_btn" and b["id"] in busy:
+                    continue
                 try:
                     b[k].configure(state="normal" if enabled else "disabled")
                 except Exception:
@@ -27735,6 +28935,9 @@ class Tab3Anim(tk.Frame):
             return
         if self._hub is not None:
             self.app.note("Start cholche \u2014 shesh hole Check koro", WARN)
+            return
+        if self._rnd is not None:
+            self.app.note("Render cholche \u2014 shesh hole Check koro", WARN)
             return
         self._flush()
         outd = self._out_dirs().get(box["id"], "")
@@ -28956,6 +30159,9 @@ class Tab3Anim(tk.Frame):
         act = next((a for a, l in VOICE_AFTER_LABELS.items() if l == self.d3_after.get()), "none")
         if act not in ("shutdown", "sleep"):
             return
+        if self._rnd is not None:           # 2D render cholche — ekhon PC bondho kora jabe na
+            self._3d_note("2D Render cholche \u2014 tai PC shutdown/sleep hobe na", "warn")
+            return
         name = VOICE_AFTER_LABELS[act]
         state = {"left": 60, "job": None, "dead": False}
         self._3d_note(f"Sob kaj shesh — 60s por {name} hobe (Cancel korte window e chapun)", "warn")
@@ -28988,6 +30194,9 @@ class Tab3Anim(tk.Frame):
 
         def go():
             close()
+            if self._rnd is not None:       # countdown er moddhe 2D render shuru hoye gele
+                self._3d_note(f"2D Render cholche \u2014 tai {name} hobe na", "warn")
+                return
             self.after(500, lambda: self.app._voice_power(act))
 
         def tick():
@@ -29007,9 +30216,14 @@ class Tab3Anim(tk.Frame):
         tick()
 
     def is_running(self):
-        return self._hub is not None or self._3d_busy
+        return self._hub is not None or self._3d_busy or self._rnd is not None
 
     def shutdown(self):
+        r = self._rnd
+        if r is not None:
+            r.cancel()
+            r.thread.join(5)
+            self._render_clean_parts(r)
         try:
             if self._3d_hub is not None:
                 self._3d_hub.stop.set()
@@ -32678,6 +33892,9 @@ class RemoteBridge:
                     return self._reply(cid, tab, action, True, "Force stop dewa hoyeche")
                 if tab == 3:                                         # Tab 3: 2nd STOP click = force
                     hub = getattr(t, "_hub", None)
+                    if hub is None and getattr(t, "_rnd", None) is not None:
+                        t._render_stop()
+                        return self._reply(cid, tab, action, True, "Render stop dewa hoyeche")
                     if hub is None:
                         return self._reply(cid, tab, action, False, "Cholche na")
                     if not hub.draining.is_set():
@@ -33476,6 +34693,26 @@ class RemoteUIMirror:
         code = {"idle": "i", "queued": "q", "run": "r", "done": "d", "fail": "f", "imp": "m"}
         return ",".join(f"{n}{code[t._pstate(b, n)]}" for n in b["nums"])
 
+    @staticmethod
+    def _t3_rchips(t, b):
+        code = {"idle": "i", "queued": "q", "run": "r", "done": "d", "fail": "f"}
+        return ",".join(f"{n}{code[t._rstate(b, n)]}" for n in b["nums"])
+
+    def _t3_render(self, t, b):
+        """Phone theke box er Render / Stop render. Render cholle-o click korte dey (Stop er jonno)."""
+        r = t._rnd
+        if r is not None and any(j["bid"] == b["id"] for j in r.jobs):
+            self._dlg_capture(lambda: t._render_box(b))       # Stop render
+            return None
+        if t._hub is not None:
+            raise ValueError("Start cholche — shesh hole Render koro")
+        if t._chk_busy:
+            raise ValueError("Check cholche — shesh hole Render koro")
+        if r is not None:
+            raise ValueError("Onno Render cholche — shesh hole koro")
+        self._dlg_capture(lambda: t._render_box(b))
+        return self._late_reply(3, lambda: t._rnd is not None, "Render shuru hoyeche", "Shuru hoy ni — PC te dekho")
+
     def _t3(self, t, sec):
         E = self._e
         P = f"t3.{sec}."
@@ -33526,6 +34763,8 @@ class RemoteUIMirror:
                     raise ValueError("Check age thekei cholche")
                 if t._hub is not None:
                     raise ValueError("Start cholche — shesh hole Check koro")
+                if t._rnd is not None:
+                    raise ValueError("Render cholche — shesh hole Check koro")
                 outd = t._out_dirs().get(b["id"], "")
                 names = os.listdir(outd) if os.path.isdir(outd) else []
                 if not any(_ANIM_DONE_RE.match(f) and f.lower().endswith((".html", ".htm")) for f in names):
@@ -33534,6 +34773,9 @@ class RemoteUIMirror:
             out += [val("cnt", lambda: t.cnt_lbl.cget("text")),
                     val("out", lambda: t.out_lbl.cget("text")),
                     flag("busy", lambda: t._chk_busy or t._hub is not None),
+                    flag("rbusy", lambda: t._rnd is not None),
+                    E(P + "autorender", "toggle", "Render", lambda: t.auto_render.get() == "1",
+                      set=lambda v: t.auto_render.set("1" if v else "0")),
                     self._edbtn(P + "add", "Add prompt box", lambda: t._add_box())]
             per = max(500, min(self.TEXT_MAX, self.T3_TEXT_BUDGET // max(1, len(t.boxes))))
             for b in list(t.boxes):
@@ -33556,6 +34798,11 @@ class RemoteUIMirror:
                     E(P + Q + "fixf", "button", "Fix fails", group=g, click=lambda b=b: self._t3_fix(t, b, "fails"), lock=True),
                     E(P + Q + "fixl", "button", "Fix limit", group=g, click=lambda b=b: self._t3_fix(t, b, "limit"), lock=True),
                     E(P + Q + "fixa", "button", "Fix fails + limit", group=g, click=lambda b=b: self._t3_fix(t, b, "all"), lock=True),
+                    val(Q + "rsum", lambda b=b: b["rsum"].cget("text") if b.get("rvis") else "", g),
+                    val(Q + "rchips", lambda b=b: self._t3_rchips(t, b), g),
+                    val(Q + "rbtn", lambda b=b: b["render_btn"].cget("text"), g),
+                    E(P + Q + "render", "button", "Render / Stop render", group=g,
+                      click=lambda b=b: self._t3_render(t, b)),
                 ]
         elif sec == "chrome":
             out += [val("base", lambda: t._chrome_base()),
