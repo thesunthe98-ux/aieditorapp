@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.5.1"
+APP_VERSION = "3.5.2"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -2319,6 +2319,49 @@ def pw_hash(password, salt_hex, iters):
 
 def vtuple(v):
     return tuple(int(x) for x in re.findall(r"\d+", str(v)))[:4] or (0,)
+
+
+def _page_raise(owner, page):
+    """Section page ke place_forget/place na kore shudhu upore tule ana (lift) — Tk ke protibar shob widget er layout
+    abar hisab korte hoy na. Prothom bar-ei place hoy."""
+    if not page.winfo_manager():
+        page.place(x=0, y=0, relwidth=1, relheight=1)
+    page.lift()
+    try:
+        owner.focus_set()                              # lukano page er Entry/Text e focus theke na jak
+    except Exception:
+        pass
+
+
+def _slow_ui(fn):
+    """Tab/section bodolano 0.15s er beshi somoy nile WORKSPACE/ui_slow.log e kon function e somoy gelo likhe rakhe."""
+    import functools
+    @functools.wraps(fn)
+    def w(*a, **k):
+        import cProfile, pstats, io
+        pr = cProfile.Profile()
+        t0 = time.time()
+        pr.enable()
+        try:
+            return fn(*a, **k)
+        finally:
+            try:
+                if a and hasattr(a[0], "update_idletasks"):
+                    a[0].update_idletasks()                 # layout er somoy-o gune dhori
+            except Exception:
+                pass
+            pr.disable()
+            dt = time.time() - t0
+            if dt > 0.15:
+                try:
+                    sio = io.StringIO()
+                    pstats.Stats(pr, stream=sio).sort_stats("cumulative").print_stats(14)
+                    with open(os.path.join(WORKSPACE, "ui_slow.log"), "a", encoding="utf-8") as f:
+                        f.write(f"\n===== {time.strftime('%H:%M:%S')}  {fn.__qualname__}{tuple(x for x in a[1:] if isinstance(x, (str, int)))}  {dt:.2f}s =====\n")
+                        f.write(sio.getvalue()[:3500])
+                except Exception:
+                    pass
+    return w
 
 
 def _json_load(path, default=None):
@@ -26332,15 +26375,15 @@ class Tab3Anim(tk.Frame):
             return ""
 
     # ───── nav ─────
+    @_slow_ui
     def show(self, key):
         if self.cur and self.cur != key:
-            self.pages[self.cur].place_forget()
             self.nav[self.cur].set_active(False)
         self.cur = key
         if key == "start":
             self._refresh_info()
         self.nav[key].set_active(True, animate=False)
-        self.pages[key].place(x=0, y=0, relwidth=1, relheight=1)
+        _page_raise(self, self.pages[key])
         self.after(30, self._move_ind)
 
     def _move_ind(self):
@@ -27031,6 +27074,7 @@ class Tab3Anim(tk.Frame):
 
     def _render_profiles(self):
         self._lim_lbls = {}
+        self._st_lbls = {}
         for w in self.prof_box.winfo_children():
             w.destroy()
         if not self.chrome_profiles:
@@ -27046,8 +27090,31 @@ class Tab3Anim(tk.Frame):
             lb = mklabel(row, "", 9, BAD, True, bg=PANEL)
             lb.pack(side="left", padx=8)
             self._lim_lbls[pr["dir"]] = lb
+            lb2 = mklabel(row, "", 9, OK, True, bg=PANEL)      # kaj korche (sobuj) / Chrome khola ache (holud)
+            lb2.pack(side="left", padx=8)
+            self._st_lbls[pr["dir"]] = lb2
             mklabel(row, pr["dir"], 8, MUTED, bg=PANEL).pack(side="left", padx=8)
-            self._refresh_limits()
+        self._refresh_limits()
+
+    def _scan_open_async(self):
+        """Chrome khola ache kina — disk check background thread e (UI atkabe na). Result cache e."""
+        if getattr(self, "_scan_busy", False):
+            return
+        self._scan_busy = True
+        dirs = [p["dir"] for p in self.chrome_profiles]
+
+        def run():
+            res = {}
+            try:
+                for d in dirs:
+                    try:
+                        res[d] = bool(_voice_profile_in_use(d))
+                    except Exception:
+                        res[d] = False
+                self._open_cache = res
+            finally:
+                self._scan_busy = False
+        threading.Thread(target=run, daemon=True).start()
 
     def _refresh_limits(self):
         """Chrome profile er pashe: limit hole 'koi reset', kaj korle 'kaj korche'."""
@@ -27055,11 +27122,17 @@ class Tab3Anim(tk.Frame):
         hub = self._hub
         hub3 = getattr(self, "_3d_hub", None)          # 3D Animation er hub — oi profile gulo 'kaj korche' dekhabe
         lims = getattr(self, "_lim_lbls", {})
+        opened = getattr(self, "_open_cache", {})
+        try:
+            if self.prof_box.winfo_ismapped():
+                self._scan_open_async()
+        except Exception:
+            pass
         n = 0
         for pr in self.chrome_profiles:
             lb = lims.get(pr["dir"])
             u = anim_lim_until(pr["dir"])
-            txt, col = "", BAD
+            txt, txt2, col2 = "", "", OK
             if u > now:
                 n += 1
                 left = int(u - now)
@@ -27067,12 +27140,24 @@ class Tab3Anim(tk.Frame):
                 rem = f"{h}h {m}m" if h else f"{max(1, m)}m"
                 txt = (f"\u26d4 Limit hoyeche \u00b7 reset: {time.strftime('%I:%M %p', time.localtime(u))} "
                        f"({rem} baki)")
-            elif ((hub is not None and pr["dir"] in hub.claimed)
-                  or (hub3 is not None and pr["dir"] in hub3.claimed)):
-                txt, col = "\u25b6 kaj korche", OK
+            fb = globals().get("_FLOW_BUSY_REF")            # Tab 4 (Flow) ekhon ei profile e kaj korche?
+            working = ((hub is not None and pr["dir"] in hub.claimed)
+                       or (hub3 is not None and pr["dir"] in hub3.claimed)
+                       or (fb is not None and pr["name"] in fb))
+            if working:
+                txt2, col2 = "\u25b6 kaj korche", OK
+            else:                                           # app kaj korche na, kintu Chrome khola = manually khola
+                try:
+                    if opened.get(pr["dir"]):
+                        txt2, col2 = "\U0001f7e1 Chrome khola ache", "#f5c518"
+                except Exception:
+                    pass
+            lb2 = getattr(self, "_st_lbls", {}).get(pr["dir"])
             if lb is not None:
                 try:
-                    lb.configure(text=txt, fg=col)
+                    lb.configure(text=txt, fg=BAD)
+                    if lb2 is not None:
+                        lb2.configure(text=txt2, fg=col2)
                 except tk.TclError:
                     pass
         self._lim_n = n
@@ -29157,13 +29242,13 @@ class Tab4Flow(tk.Frame):
         self.after(200, self._pump)
 
     # ───── nav ─────
+    @_slow_ui
     def show(self, key):
         if self.cur and self.cur != key:
-            self.pages[self.cur].place_forget()
             self.nav[self.cur].set_active(False)
         self.cur = key
         self.nav[key].set_active(True, animate=False)
-        self.pages[key].place(x=0, y=0, relwidth=1, relheight=1)
+        _page_raise(self, self.pages[key])
         if key == "script":
             self._refresh_run_info()
         elif key == "setting":
@@ -30353,6 +30438,7 @@ class Tab4Flow(tk.Frame):
                     j["tried"], j["att"], j["claimed"] = set(), 0, False
                 shared = {"lock": threading.RLock(), "busy": set(), "alive": n_use,
                           "jobs": todo, "total": total, "done": done}
+                globals()["_FLOW_BUSY_REF"] = shared["busy"]     # Tab 3 Chrome list e 'kaj korche' dekhanor jonno
                 ths = []
                 for i in range(n_use):
                     t = threading.Thread(target=self._thread_main, args=(i + 1, n_use, profs, shared), daemon=True)
@@ -30392,6 +30478,7 @@ class Tab4Flow(tk.Frame):
         except Exception as e:
             self._log(f"Error: {(str(e).splitlines() or [type(e).__name__])[0][:300]}", "err")
         finally:
+            globals()["_FLOW_BUSY_REF"] = None
             self._logq.put(("end", stopped))
 
     def _pick_profile(self, profs, pend, shared):
@@ -34453,6 +34540,7 @@ class App(_Base):
             lb.configure(fg=FG if on else MUTED)
             ul.configure(bg=ACCENT if on else SIDE)
 
+    @_slow_ui
     def show_tab(self, n):
         if n == self.active_tab or (n == 3 and self.tab3 is None) or (n == 4 and self.tab4 is None) \
                 or (n == 5 and getattr(self, "tab5", None) is None):
@@ -34543,6 +34631,7 @@ class App(_Base):
         self.space_lbl.pack(side="right", padx=10)
         self.space_lbl.bind("<Button-1>", lambda e: self.show_usage())
 
+    @_slow_ui
     def show(self, key):
         if self.active_tab != 1:
             self.show_tab(1)
