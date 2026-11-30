@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.4.8"
+APP_VERSION = "3.4.9"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -30533,8 +30533,13 @@ class Tab4Flow(tk.Frame):
                         except Exception as e:
                             self._log(f"Error: {(str(e).splitlines() or [type(e).__name__])[0][:240]}  [dhap: {self._cur_step}]", "err")
                             self._job_failed(j, name, f"automation error — dhap: {self._cur_step} | {(str(e).splitlines() or [type(e).__name__])[0][:140]}")
-                            dead[name] = "error"
-                            break
+                            sess["errs"] = sess.get("errs", 0) + 1
+                            if sess["errs"] >= 3:               # porpor 3 ta fail hole tobei ei Chrome bondho
+                                dead[name] = "error"
+                                break
+                            self._recover(page, sess)           # nahole page thik kore porer video te jao
+                            continue
+                        sess["errs"] = 0
                         if not ok:
                             self._job_failed(j, name, "skip", final=True)
                             continue
@@ -30694,7 +30699,7 @@ class Tab4Flow(tk.Frame):
         except Exception:
             return None
 
-    _RX_UNUSUAL = r"unusual activity|extensions that modify the page"
+    _RX_UNUSUAL = r"unusual activity|extensions that modify the page|\u0985\u09b8\u09cd\u09ac\u09be\u09ad\u09be\u09ac\u09bf\u0995|\u098f\u0995\u09cd\u09b8\u099f\u09c7\u09a8\u09b6\u09a8"
 
     def _unusual_shown(self, page):
         """Flow tile e 'We noticed some unusual activity...' Failed likha ashlo kina."""
@@ -30787,6 +30792,64 @@ class Tab4Flow(tk.Frame):
             self._log(f"⛔ {name}: credit {cr} — ekta video te {FLOW_CREDIT_COST} credit lage, ei account e ar create hobe na", "err")
             return False
         return True
+
+    # ───── Scenes/onno tab theke prompt bar er view e fera ─────
+    def _create_view_ok(self, page):
+        try:
+            return bool(self._pill(page)) and self._prompt_box(page) is not None
+        except Exception:
+            return False
+
+    def _ensure_create_view(self, page):
+        """Flow kokhono Scenes/Uploads/Characters tab e chole jay (prompt bar thake na). Hole left sidebar er 'All media' (na hole 'Videos') e click kore fire ashe."""
+        if self._create_view_ok(page):
+            return True
+        for rx in (r"^All media$", r"^Videos?$"):
+            for _ in range(2):
+                c = [x for x in self._find(page, 'a,button,[role="button"],[role="tab"],[role="menuitem"],li,div,span', rx)
+                     if x["x"] < 290 and x["w"] < 280 and x["h"] < 80]
+                if not c:
+                    break
+                it = min(c, key=_flow_area)
+                self._log(f"  \u26a0 prompt bar nei (Scenes/onno tab e chole gechhe) \u2014 left sidebar er '{it['text'].strip()[:20]}' e click korchi", "warn")
+                page.mouse.move(it["x"] + it["w"] / 2, it["y"] + it["h"] / 2, steps=5)
+                page.mouse.click(it["x"] + it["w"] / 2, it["y"] + it["h"] / 2)
+                for _w in range(6):
+                    self._fw(page, 500)
+                    if self._create_view_ok(page):
+                        self._log("  prompt bar abar pawa gelo \u2713", "ok")
+                        return True
+        return self._create_view_ok(page)
+
+    def _recover(self, page, sess):
+        """Ekta video fail hole Chrome bondho na kore page thik kore porer video te jai."""
+        try:
+            self._log("  \u21ba recover: popup bondho + prompt view e fera + prompt box clear", "warn")
+            self._dismiss(page, rounds=2)
+            try:
+                self._close_account_popup(page)
+            except (FlowStop, KeyboardInterrupt):
+                raise
+            except Exception:
+                pass
+            if not self._ensure_create_view(page):
+                u = sess.get("proj_url")
+                if u:
+                    page.goto(u, wait_until="domcontentloaded", timeout=60000)
+                    self._fw(page, 3500)
+                    self._dismiss(page, rounds=2)
+                    self._ensure_create_view(page)
+                    if self._create_view_ok(page):                # reload hole setting (Veo Lite/ratio/x1) abar set
+                        self._flow_apply_settings(page, sess.get("ratio") or "9:16")
+            b = self._prompt_box(page)
+            if b is not None:
+                self._click_it(page, b)
+                page.keyboard.press("Control+A")
+                page.keyboard.press("Delete")
+        except (FlowStop, KeyboardInterrupt):
+            raise
+        except Exception as e:
+            self._log(f"  recover e somossha: {(str(e).splitlines() or [''])[0][:120]}", "warn")
 
     # ───── batch view + download ─────
     def _set_batch_view(self, page):
@@ -30978,7 +31041,7 @@ class Tab4Flow(tk.Frame):
             e["why"] = "tile khuje pai ni (niche scroll kore dekhlam)"
             return "wait"
         near = lambda b: b["y"] <= a["y"] + 10 and a["y"] - b["y"] < 300 and abs(b["x"] - a["x"]) < 500
-        btns = [b for b in self._find(page, 'button,[role="button"]', r"^download$") if near(b)]
+        btns = [b for b in self._find(page, 'button,[role="button"]', r"^(download|\u09a1\u09be\u0989\u09a8\u09b2\u09cb\u09a1)$") if near(b)]
         if btns:
             b = max(btns, key=lambda i: i["y"])
         else:       # label na mille: oi row er button group er prothom (bam dikeri) button
@@ -30994,7 +31057,7 @@ class Tab4Flow(tk.Frame):
             e["why"] = "toiri hocche (% dekhachhe)"
             return "wait"                                   # ekhono toiri hocche
         has_vid = bool([v for v in self._find(page, "video") if band(v)])
-        fl = [] if has_vid else [it for it in self._find(page, "div,span,p", r"fail|went wrong|couldn.t|can.t be|violat|policy|try again|error|usage limit|out of .*credits")
+        fl = [] if has_vid else [it for it in self._find(page, "div,span,p", r"fail|went wrong|couldn.t|can.t be|violat|policy|try again|error|usage limit|out of .*credits|\u0995\u09b0\u09be \u09af\u09be\u09af\u09bc\u09a8\u09bf|\u09ac\u09cd\u09af\u09b0\u09cd\u09a5|\u0985\u09b8\u09cd\u09ac\u09be\u09ad\u09be\u09ac\u09bf\u0995|\u09af\u09be\u09af\u09bc\u09a8\u09bf")
               if band(it) and len(it["text"]) < 220]
         if fl and any(re.search(self._RX_UNUSUAL, it["text"], re.I) for it in fl):
             e["fail_why"] = "Flow: 'We noticed some unusual activity' (Failed)"
@@ -31486,6 +31549,8 @@ class Tab4Flow(tk.Frame):
         self._step("New project khulchi")
         self._open_new_project(page)
         self._log("Project khulechhe: " + page.url, "ok")
+        if sess is not None:
+            sess["proj_url"], sess["ratio"] = page.url, ratio
         self._step("Prompt bar ashar opekkha (popup thakle bondho korchi)")
         for _ in range(30):
             self._dismiss(page, rounds=2, wait=700)
@@ -31493,6 +31558,10 @@ class Tab4Flow(tk.Frame):
                 break
             self._fw(page, 1000)
         self._dismiss(page, rounds=3, wait=900)
+        self._ensure_create_view(page)                      # Scenes e chole gele All media e fera
+        self._flow_apply_settings(page, ratio)
+
+    def _flow_apply_settings(self, page, ratio):
         self._step("Launch Flow Agent off korchi")
         self._agent_off(page)
         self._step("Setting panel khulchi")
@@ -31505,8 +31574,10 @@ class Tab4Flow(tk.Frame):
         self._pick(page, self._word(FLOW_COUNT), FLOW_COUNT)
         page.keyboard.press("Escape")                      # setting panel bondho
         self._fw(page, 700)
+        self._ensure_create_view(page)                      # Escape/click e Scenes e chole thakle fera
         self._step("Batch view set korchi")
         self._set_batch_view(page)
+        self._ensure_create_view(page)
         pill = self._pill(page)
         if pill:
             self._log("  prompt bar: " + " ".join(pill["text"].split()), "dim")
@@ -31530,6 +31601,7 @@ class Tab4Flow(tk.Frame):
             return False
         try:
             self._close_account_popup(page)
+            self._ensure_create_view(page)
             self._step(f"[{j['box']}] {j['n']}: avatar add korchi")
             self._add_ingredient(page, j["avatar_file"], st)
             self._step(f"[{j['box']}] {j['n']}: prompt boshachhi")
@@ -31804,6 +31876,7 @@ class Tab4Flow(tk.Frame):
     def _submit(self, page):
         for k in range(3):
             self._step(f"Submit (arrow) button click korchi (try {k + 1}/3)")
+            self._ensure_create_view(page)
             tg, pill = self._find_agent_toggle(page), self._pill(page)
             ref = tg or pill
             if ref is None:
@@ -31811,13 +31884,25 @@ class Tab4Flow(tk.Frame):
                 continue
             right = (tg["x"] + tg["w"]) if tg else (pill["x"] + pill["w"])
             cy = ref["y"] + ref["h"] / 2
-            c = [i for i in self._find(page, 'button,[role="button"]')
-                 if i["x"] >= right - 2 and abs(i["y"] + i["h"] / 2 - cy) < 40 and not i["disabled"]]
-            if not c:
+            c = []
+            for _w in range(18):                              # avatar thumbnail/prompt ready na hole arrow disabled thake -> opekkha
+                c = [i for i in self._find(page, 'button,[role="button"]')
+                     if i["x"] >= right - 2 and abs(i["y"] + i["h"] / 2 - cy) < 40 and not i["disabled"]]
+                if c:
+                    break
                 self._fw(page, 1000)
-                continue
             self._human_pause(page, FLOW_PAUSE_BEFORE)
-            self._click_it(page, min(c, key=lambda i: i["x"]))
+            if c:
+                self._click_it(page, min(c, key=lambda i: i["x"]))
+            elif k == 2:                                      # shesh try: arrow pawa jay ni -> prompt box e Enter
+                self._log("  arrow button enabled pai ni \u2014 Enter chepe submit korchi", "warn")
+                b = self._prompt_box(page)
+                if b is not None:
+                    self._click_it(page, b)
+                    page.keyboard.press("Enter")
+            else:
+                self._log("  submit arrow ekhono disabled \u2014 abar try korchi", "warn")
+                continue
             self._human_pause(page, FLOW_PAUSE_AFTER)
             for _ in range(20):                              # prompt box khali hole submit hoyeche
                 self._fw(page, 400)
