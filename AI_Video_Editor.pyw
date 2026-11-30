@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.4.9"
+APP_VERSION = "3.5.0"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -30184,7 +30184,7 @@ class Tab4Flow(tk.Frame):
                     lb.configure(text="\u2705 " + str(k), fg=OK)
                 elif k in bad:                                  # 3 ta Chrome e fail -> skip, cross
                     lb.configure(text="\u274c " + str(k), fg=BAD)
-                elif k in (box.get("busy") or ()):              # submit hoyeche, video toiri hocche -> ghurche
+                elif k in (box.get("busy") or ()) and getattr(self, "_thr", None) is not None:   # FIX: run cholche na hole ghurbe na (stale busy)
                     lb.configure(text=self._BUSY_FR[self._busy_i % len(self._BUSY_FR)] + " " + str(k), fg=WARN)
                 else:
                     lb.configure(text="\u26aa " + str(k), fg=MUTED)
@@ -31216,11 +31216,12 @@ class Tab4Flow(tk.Frame):
             hit = page.evaluate("""([x, y]) => { const e = document.elementFromPoint(x, y); if (!e) return null;
                 const b = e.closest('nav,aside,[role="navigation"],[role="menu"],[role="dialog"]');
                 const r = e.getBoundingClientRect();
-                return {nav: !!(b && b.matches('nav,aside,[role="navigation"]')), left: r.left, text: (e.innerText || '').trim().slice(0, 40)}; }""",
+                return {nav: !!(b && b.matches('nav,aside,[role="navigation"]')), left: r.left, right: r.right, text: (e.innerText || '').trim().slice(0, 40)}; }""",
                 [cx, cy])
         except Exception:
             hit = None
-        if hit and it["x"] > 300 and (hit.get("nav") or hit.get("left", 999) < 290):
+        # FIX: shudhu SOTTI sidebar (chhoto/shorto width, right edge <= 340) hole skip. Boro container/overlay (left=0 kintu full-width) hole skip na.
+        if hit and it["x"] > 300 and hit.get("right", 9999) <= 340 and (hit.get("nav") or hit.get("left", 999) < 290):
             self._log(f"  \u26a0 click skip: target ({int(cx)},{int(cy)}) e left sidebar item '{hit.get('text', '')}' pawa gelo (layout sore geche) \u2014 abar try hobe", "warn")
             self._fw(page, 700)
             return False
@@ -31838,6 +31839,12 @@ class Tab4Flow(tk.Frame):
             if b is None:
                 self._fw(page, 800)
                 continue
+            try:                                              # FIX: asset panel/overlay khola thakle age bondho kori
+                if self._assets_open(page):
+                    page.keyboard.press("Escape")
+                    self._fw(page, 700)
+            except Exception:
+                pass
             self._click_it(page, b)
             self._fw(page, 250)
             page.keyboard.press("Control+A")
