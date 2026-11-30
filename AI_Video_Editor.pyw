@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.5.0"
+APP_VERSION = "3.5.1"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -29730,6 +29730,8 @@ class Tab4Flow(tk.Frame):
         mkbtn(hd, "\U0001f4c4 Load .txt", lambda b=box: self._load_file_into(b), "ghost", pady=2, padx=10).pack(side="right", padx=5)
         mkbtn(hd, "\u21e7 Top", lambda b=box: self._move_top(b), "ghost", pady=2, padx=10).pack(side="right")
         mkbtn(hd, "\U0001f4c2 Open folder", lambda b=box: self._open_box_folder(b), "ghost", pady=2, padx=10).pack(side="right", padx=5)
+        box["fix_btn"] = mkbtn(hd, "\u21bb Fix fails", lambda b=box: self._fix_box(b), "ghost", pady=2, padx=10)   # ei box er fail/baki video
+        box["fix_btn"].pack(side="right", padx=5)
 
         def mod(b=box):
             t = b["txt"]
@@ -30061,11 +30063,23 @@ class Tab4Flow(tk.Frame):
         if not self.is_running():
             self._start(only_failed=True)
 
-    def _start(self, only_failed=False):
+    def _fix_box(self, box):
+        """Ei script box er je sentence gular N.mp4 folder e nei (fail ba toiri-i hoy ni) shudhu segulo generate."""
+        if self.is_running():
+            messagebox.showinfo("Fix fails", "Ekhon generate cholche. Shesh hole (ba Stop kore) abar Fix fails chapo.", parent=self.app)
+            return
+        self._start(only_box=box)
+
+    def _start(self, only_failed=False, only_box=None):
         if self.is_running():
             return
         jobs, warns = self._collect_jobs()
-        if only_failed:
+        if only_box is not None:
+            jobs = [j for j in jobs if j["bref"] is only_box and not os.path.isfile(j["dest"])]
+            if not jobs:
+                messagebox.showinfo("Fix fails", "Ei box er shob video already folder e ache \u2713\n(kono fail ba baki video nei).", parent=self.app)
+                return
+        elif only_failed:
             jobs = [j for j in jobs if j["n"] in (j["bref"].get("failed") or ()) and not os.path.isfile(j["dest"])]
             if not jobs:
                 messagebox.showinfo("Fix fails", "Kono fail (\u274c) howa video nei.\n\n(\u274c chinho shudhu ei app chalu thakar somoy-er "
@@ -30083,7 +30097,7 @@ class Tab4Flow(tk.Frame):
         self._flush()
         self._stop_ev.clear()
         self._soft_ev.clear()
-        if only_failed:
+        if only_failed or only_box is not None:
             for j in jobs:
                 j["bref"].setdefault("failed", set()).discard(j["n"])
             for bx in self.scripts:
@@ -30096,6 +30110,11 @@ class Tab4Flow(tk.Frame):
         nthr = self._threads()
         self.start_btn.configure(state="disabled")
         self.fix_btn.configure(state="disabled")
+        for _bx in self.scripts:
+            try:
+                _bx["fix_btn"].configure(state="disabled")
+            except Exception:
+                pass
         self.thr_cb.configure(state="disabled")
         self.stop_btn.configure(state="normal")
         self.force_btn.configure(state="normal")
@@ -31976,6 +31995,11 @@ class Tab4Flow(tk.Frame):
                             self._sc_ticks(_b)
                     self._thr = None
                     self.fix_btn.configure(state="normal")
+                    for _bx in self.scripts:
+                        try:
+                            _bx["fix_btn"].configure(state="normal")
+                        except Exception:
+                            pass
                     self.thr_cb.configure(state="readonly")
                     self.start_btn.configure(state="normal")
                     self.stop_btn.configure(state="disabled")
@@ -33214,6 +33238,7 @@ class RemoteUIMirror:
                     E(P + Q + "text", "textarea", "Script", lambda b=b, n=per: b["txt"].get("1.0", "end-1c")[:n], group=g,
                       set=self._wset(b["txt"], per), lock=True),
                     E(P + Q + "top", "button", "Top", group=g, click=lambda b=b: t._move_top(b), lock=True),
+                    E(P + Q + "fix", "button", "Fix fails", group=g, click=lambda b=b: t._fix_box(b), lock=True),
                     self._edbtn(P + Q + "del", "Delete", lambda b=b: self._auto_yes(lambda: t._delete_script(b))(), g),
                 ]
         elif sec == "avatar":
