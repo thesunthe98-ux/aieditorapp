@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.5.3"
+APP_VERSION = "3.5.4"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -27498,7 +27498,7 @@ class Tab3Anim(tk.Frame):
             messagebox.showinfo("Render", f"Shob video age-i rendered ({have} ta)." if have else
                                 "Render korar moto kono HTML nei.", parent=self.app)
             return
-        self._render_start([box])
+        self._render_start([box], power_after=True)       # shesh hole 'Sob kaj shesh hole' (shutdown/sleep) cholbe
 
     def _render_pending(self, boxes):
         """Dewa box gulor moddhe jegulote render/copy baki ache. -> [(box, koyta file)]"""
