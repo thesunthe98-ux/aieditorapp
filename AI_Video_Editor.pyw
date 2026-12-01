@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.5.4"
+APP_VERSION = "3.5.5"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -30351,6 +30351,23 @@ FLOW_JS_CREDIT_TXT = """() => {
   return out;
 }"""
 FLOW_PROMPT_SEL = 'textarea,[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"],input[type="text"]'
+# v3.5.5-fix4: "Your Google Flow credit has run out" banner (+ purono "out of ... credits")
+FLOW_RX_CREDIT_OUT = (r"credits?\s+(has|have)\s+run\s+out|out\s+of\s+(google\s+)?(flow\s+)?credits?|"
+                      r"\u0995\u09cd\u09b0\u09c7\u09a1\u09bf\u099f\s*\u09b6\u09c7\u09b7")
+# v3.5.5-fix4: prompt box er BAIRE koyta jaygay ei sentence lekha ache (= video tile)
+FLOW_JS_TILE_COUNT = r"""([snip, sel]) => {
+  const n = s => (s || '').replace(/\s+/g, ' ');
+  let c = 0;
+  for (const el of document.querySelectorAll('div,p,span')) {
+    if (el.closest(sel) || el.querySelector(sel)) continue;
+    if (!n(el.textContent).includes(snip)) continue;
+    if (Array.from(el.children).some(k => n(k.textContent).includes(snip))) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) continue;
+    c++;
+  }
+  return c;
+}"""
 
 
 class FlowStop(Exception):
@@ -31846,10 +31863,18 @@ class Tab4Flow(tk.Frame):
                         elif not self._credit_ok(sess, name):
                             dead[name] = "credit"
                             break
+                        if self._credit_banner(page):          # v3.5.5-fix4: banner thakle ar kichu likhbo na
+                            sess["credits"], dead[name] = 0, "credit"
+                            self._log(f"\u26d4 {name}: Flow bolche credit shesh (banner) \u2014 ar prompt likhbo na", "warn")
+                            break
                         try:
                             ok = self._flow_make(j, st)
                         except (FlowStop, KeyboardInterrupt):
                             raise
+                        except FlowNoCredit as e:              # v3.5.5-fix4: video fail dhora hobe na, porer Chrome e jabe
+                            sess["credits"], dead[name] = 0, "credit"
+                            self._log(f"\u26d4 {name}: credit shesh ({e}) \u2014 ei video porer Chrome e jabe", "warn")
+                            break
                         except Exception as e:
                             self._log(f"Error: {(str(e).splitlines() or [type(e).__name__])[0][:240]}  [dhap: {self._cur_step}]", "err")
                             self._job_failed(j, name, f"automation error — dhap: {self._cur_step} | {(str(e).splitlines() or [type(e).__name__])[0][:140]}")
@@ -31866,6 +31891,8 @@ class Tab4Flow(tk.Frame):
                         if sess.get("credits") is not None:
                             sess["credits"] -= FLOW_CREDIT_COST
                         inflight[id(j)] = {"j": j, "tries": 0, "clear": 0}
+                        if j not in sess.setdefault("submitted", []):
+                            sess["submitted"].append(j)                 # Chrome close er age check er jonno
                         self._log(f"  submit {len(inflight)} ta hoyeche — credit baki thakle porer ta submit hobe (download pore)", "dim")
                         if self._unusual_shown(page):
                             self._flag_chrome(page, name, inflight)
@@ -31906,8 +31933,61 @@ class Tab4Flow(tk.Frame):
                     raise
                 except Exception:
                     pass
+            try:                                          # v3.5.5-fix: close er AGE check — download howa baki video ache kina
+                self._pre_close_check(sess, name, total, done)
+            except (FlowStop, KeyboardInterrupt):
+                pass
+            except Exception as _ex:
+                self._log(f"  close er age check e somossha: {(str(_ex).splitlines() or [''])[0][:120]}", "warn")
             self._close_session()                         # kaj shesh -> Chrome close, thread porer profile e jabe
             self._log(f"■ {name}: Chrome close", "dim")
+
+    def _pre_close_check(self, sess, name, total, done):
+        """Chrome close korar age: ei Chrome e submit kora shob video er mp4 save hoyeche kina check kore.
+        Baki thakle Flow e giye (download hoy ni emon) video gulo abar download kore; toiri hocche thakle opekkha kore."""
+        if self._stop_ev.is_set():                      # hard stop — user chay na
+            return
+        subs = list(sess.get("submitted") or [])
+        if not subs:
+            return
+        page, st = sess["page"], sess["st"]
+        saved = lambda j: bool(j.get("dest")) and os.path.isfile(j["dest"]) and os.path.getsize(j["dest"]) > 10000
+        miss = [j for j in subs if not saved(j)]
+        if not miss:
+            self._log(f"\u2714 Chrome close er age check: {len(subs)} ta submit \u2192 {len(subs)} ta mp4 save hoyeche, kichu miss hoy ni", "ok")
+            return
+        self._log(f"\u26a0 Chrome close er age check: {len(subs)} ta er moddhe {len(miss)} ta download hoy ni "
+                  f"({', '.join('[%s]%s' % (j['box'], j['n']) for j in miss[:12])}) \u2014 Flow e giye check korchi, Chrome ekhon bondho hocche na", "warn")
+        try:
+            self._recover(page, sess)                    # popup bondho + All media view e fera
+        except (FlowStop, KeyboardInterrupt):
+            raise
+        except Exception:
+            pass
+        inflight = {id(j): {"j": j, "tries": 0, "clear": 0} for j in miss}
+        t0 = time.time()
+        while inflight and not self._stop_ev.is_set():
+            self._poll(page, inflight, st, total, done, name)
+            if not inflight:
+                break
+            gen = any("toiri" in str(e.get("why", "")) or "load" in str(e.get("why", "")) for e in inflight.values())
+            limit = 12 * 60 if gen else 100                # toiri hocche -> 12 min porjonto; noile ~100s
+            if time.time() - t0 > limit:
+                break
+            self._fw(page, 8000)
+        for k, e in list(inflight.items()):
+            j = e["j"]
+            if not saved(j):
+                self._log(f"  \u274c [{j['box']}] {j['n']} \u2014 Chrome close er age-o download kora gelo na ({e.get('why', '?')})", "err")
+        got = [j for j in miss if saved(j)]
+        for j in got:
+            j["dead"] = False                             # age fail dhora hoyechilo kintu asole video chilo
+            j["ok"] = True
+        left = [j for j in subs if not saved(j)]
+        if left:
+            self._log(f"\u26a0 check shesh: {len(got)} ta notun download holo, {len(left)} ta ekhono baki (log e upore karon dekho)", "warn")
+        else:
+            self._log(f"\u2714 check shesh: baki {len(got)} ta download hoye gelo \u2014 ekhon shob {len(subs)} ta mp4 save ache", "ok")
 
     def _open_session(self, pw, prof):
         os.makedirs(prof["dir"], exist_ok=True)
@@ -31917,7 +31997,7 @@ class Tab4Flow(tk.Frame):
                 "--window-size=1366,900", "--lang=en-US", "--accept-lang=en-US",
                 "--disable-blink-features=AutomationControlled",
                 "--test-type",                 # 'unsupported command-line flag' yellow bar hide (bar ashle page niche sore jay -> click sidebar e pore)
-                "--disable-features=Translate,TranslateUI,TranslateRankerEnforcement",
+                "--disable-features=Translate,TranslateUI,TranslateRankerEnforcement,CalculateNativeWinOcclusion",   # v3.5.5-fix3: Windows er occlusion throttling off
                 "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
                 "--disable-renderer-backgrounding"] + ANIM_GPU_ARGS
         try:
@@ -31934,9 +32014,25 @@ class Tab4Flow(tk.Frame):
             raise RuntimeError("Chrome khola gelo na. Ei profile onno kothao khola thakle age bondho koro. "
                                + (str(e).splitlines() or [""])[0][:140])
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        # v3.5.5-fix3: onek Chrome ekshathe thakle pichoner window gulo jeno 'background' dhora na hoy
+        try:
+            ctx.add_init_script("""(() => { try {
+                Object.defineProperty(document, 'hidden', {get: () => false, configurable: true});
+                Object.defineProperty(document, 'visibilityState', {get: () => 'visible', configurable: true});
+                document.hasFocus = () => true; } catch (e) {} })();""")
+        except Exception:
+            pass
+        def _focus_emu(pg):
+            try:
+                cd = ctx.new_cdp_session(pg)
+                cd.send("Emulation.setFocusEmulationEnabled", {"enabled": True})
+            except Exception:
+                pass
+        _focus_emu(page)
         st = {"page": page, "up": set(), "dl": []}
         page.on("download", lambda d: st["dl"].append(d))
         def _hook(pg):                                       # Flow download new tab/popup e khulle-o dhorbe
+            _focus_emu(pg)
             try:
                 pg.on("download", lambda d: st["dl"].append(d))
             except Exception:
@@ -32106,12 +32202,16 @@ class Tab4Flow(tk.Frame):
                 cr = sess["credits"]
             else:
                 sess["credits"] = cr
-        if cr is None and self._find(page, "div,span,p", r"out of (google )?flow credits"):
-            cr = 0                                       # "You're out of Google Flow credits" banner
+        if self._credit_banner(page):
+            cr = sess["credits"] = 0                     # banner thakle credit shesh
         if cr is not None and cr < FLOW_CREDIT_COST:
             self._log(f"⛔ {name}: credit {cr} — ekta video te {FLOW_CREDIT_COST} credit lage, ei account e ar create hobe na", "err")
             return False
         return True
+
+    def _credit_banner(self, page):
+        """v3.5.5-fix4: page e 'Your Google Flow credit has run out' lekha dekhacche kina."""
+        return any(len(x["text"]) < 250 for x in self._find(page, "div,span,p", FLOW_RX_CREDIT_OUT))
 
     # ───── Scenes/onno tab theke prompt bar er view e fera ─────
     def _create_view_ok(self, page):
@@ -32139,6 +32239,23 @@ class Tab4Flow(tk.Frame):
                     if self._create_view_ok(page):
                         self._log("  prompt bar abar pawa gelo \u2713", "ok")
                         return True
+        # v3.5.5: sidebar collapsed (shudhu icon, text nai) -> shobar upore thaka icon = 'All media'
+        try:
+            ic = [x for x in self._find(page, 'a,button,[role="button"],[role="tab"]')
+                  if x["x"] < 100 and x["w"] < 100 and 80 < x["y"] < 200]
+            if ic:
+                it = min(ic, key=lambda i: i["y"])
+                self._log("  sidebar collapsed \u2014 prothom icon (All media) e click korchi", "warn")
+                page.mouse.move(it["x"] + it["w"] / 2, it["y"] + it["h"] / 2, steps=5)
+                page.mouse.click(it["x"] + it["w"] / 2, it["y"] + it["h"] / 2)
+                for _w in range(6):
+                    self._fw(page, 500)
+                    if self._create_view_ok(page):
+                        return True
+        except (FlowStop, KeyboardInterrupt):
+            raise
+        except Exception:
+            pass
         return self._create_view_ok(page)
 
     def _recover(self, page, sess):
@@ -32159,6 +32276,7 @@ class Tab4Flow(tk.Frame):
                     self._fw(page, 3500)
                     self._dismiss(page, rounds=2)
                     self._ensure_create_view(page)
+                    self._collapse_sidebar(page)
                     if self._create_view_ok(page):                # reload hole setting (Veo Lite/ratio/x1) abar set
                         self._flow_apply_settings(page, sess.get("ratio") or "9:16")
             b = self._prompt_box(page)
@@ -32545,8 +32663,50 @@ class Tab4Flow(tk.Frame):
             self._log(f"  \u26a0 click skip: target ({int(cx)},{int(cy)}) e left sidebar item '{hit.get('text', '')}' pawa gelo (layout sore geche) \u2014 abar try hobe", "warn")
             self._fw(page, 700)
             return False
+        # v3.5.5-clicklog: kon function kothay click korche — Uploads e jawar karon dhorte
+        try:
+            _who = sys._getframe(1).f_code.co_name
+            _who2 = sys._getframe(2).f_code.co_name
+            _lb = page.evaluate("""([x, y]) => { const e = document.elementFromPoint(x, y); if (!e) return '';
+                const c = e.closest('button,a,[role="button"],[role="tab"],[role="option"],[role="menuitem"],li') || e;
+                return [c.tagName, (c.getAttribute('aria-label') || ''), (c.getAttribute('title') || ''),
+                        (c.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 30)].join(' | '); }""", [cx, cy])
+            _side = cx < 340                                   # left sidebar / panel er upor click
+            self._log(f"  click[{_who}<-{_who2}] ({int(cx)},{int(cy)}) -> {_lb}" + ("   <<< LEFT SIDEBAR AREA" if _side else ""),
+                      "warn" if _side else "dim")
+        except Exception:
+            pass
+        # v3.5.5-fix2: lomba prompt e box boro hoye submit arrow screen er niche kete gele mouse click kaj kore na -> JS click
+        try:
+            _W = page.evaluate("window.innerWidth")
+            _H = page.evaluate("window.innerHeight")
+        except Exception:
+            _W = _H = 0
+        if _H and (cy >= _H - 2 or cy <= 1 or cx >= _W - 2):
+            self._log(f"  \u26a0 target ({int(cx)},{int(cy)}) screen er baire (window {int(_W)}x{int(_H)}) \u2014 mouse na, JS click korchi", "warn")
+            if self._js_click_rect(page, it):
+                return True
+            self._log("  JS click e element pawa gelo na \u2014 scroll kore mouse click try", "warn")
+            try:
+                page.mouse.wheel(0, 400)
+            except Exception:
+                pass
         page.mouse.click(cx, cy)
         return True
+
+    def _js_click_rect(self, page, it):
+        """Rect ta jar sathe mile (getBoundingClientRect) oi element e DOM click — viewport er baire thakleo kaj kore."""
+        try:
+            return bool(page.evaluate("""(r) => {
+                let best = null, ba = 1e12;
+                for (const b of document.querySelectorAll('button,[role="button"],a,[role="tab"],[role="option"],[role="menuitem"],li,div,span')) {
+                    const q = b.getBoundingClientRect();
+                    if (Math.abs(q.x - r.x) < 2 && Math.abs(q.y - r.y) < 2 && Math.abs(q.width - r.w) < 2 && Math.abs(q.height - r.h) < 2) {
+                        const a = q.width * q.height; if (a < ba) { ba = a; best = b; } } }
+                if (!best) return false;
+                best.click(); return true; }""", {"x": it["x"], "y": it["y"], "w": it["w"], "h": it["h"]}))
+        except Exception:
+            return False
 
     @staticmethod
     def _word(w):
@@ -32811,7 +32971,11 @@ class Tab4Flow(tk.Frame):
         for k in range(5):
             self._step(f"'{what}' option khujchi (try {k + 1}/5)")
             for sel in (FLOW_CLICKABLE, "div,span,p,label"):
-                c = [x for x in self._find(page, sel, rx) if not x["disabled"]]
+                allc = [x for x in self._find(page, sel, rx) if not x["disabled"]]
+                # v3.5.5-fix: bam sidebar er 'Video'/'Photo'/'Upload' item e jeno click na pore (right edge <= 300 = sidebar)
+                c = [x for x in allc if x["x"] + x["w"] > 300]
+                if allc and not c:
+                    self._log(f"  '{what}' shudhu left sidebar e pawa gelo (setting panel khola noy) \u2014 click korchi na", "dim")
                 if c:
                     self._click_it(page, min(c, key=_flow_area))
                     self._log(f"  select: {what}")
@@ -32880,6 +33044,8 @@ class Tab4Flow(tk.Frame):
             self._fw(page, 1000)
         self._dismiss(page, rounds=3, wait=900)
         self._ensure_create_view(page)                      # Scenes e chole gele All media e fera
+        self._collapse_sidebar(page)
+        self._ensure_create_view(page)
         self._flow_apply_settings(page, ratio)
 
     def _flow_apply_settings(self, page, ratio):
@@ -32928,8 +33094,8 @@ class Tab4Flow(tk.Frame):
             self._step(f"[{j['box']}] {j['n']}: prompt boshachhi")
             self._fill_prompt(page, prompt, t)
             self._step(f"[{j['box']}] {j['n']}: submit korchi")
-            self._submit(page)
-        except (FlowStop, KeyboardInterrupt):
+            self._submit(page, t)
+        except (FlowStop, KeyboardInterrupt, FlowNoCredit):
             raise
         except Exception:
             self._shot(page, f"job_{j['n']}")
@@ -32938,6 +33104,24 @@ class Tab4Flow(tk.Frame):
         self._logq.put(("busy", j["bref"], j["n"]))          # chip e ghurano animation shuru
         self._fw(page, 5000)                               # 5s por porer sentence
         return True
+
+    def _collapse_sidebar(self, page):
+        """v3.5.5: left sidebar 'Collapse' kore shudhu icon rakhi — text na thakle vul sidebar item (Scenes) e click hoy na."""
+        try:
+            if not self._find(page, 'a,button,[role="button"],[role="tab"],li,div,span', r"^All media$"):
+                return False                                # already collapsed
+            c = [x for x in self._find(page, FLOW_CLICKABLE + ",div,span", r"^Collapse$")
+                 if x["x"] < 300 and x["w"] < 300]
+            if not c:
+                return False
+            self._click_it(page, min(c, key=_flow_area))
+            self._fw(page, 800)
+            self._log("  sidebar collapse \u2713 (shudhu icon)", "dim")
+            return True
+        except (FlowStop, KeyboardInterrupt):
+            raise
+        except Exception:
+            return False
 
     def _assets_open(self, page):
         return bool(self._find(page, FLOW_CLICKABLE + ",div,span", r"^Upload media$"))
@@ -33071,6 +33255,14 @@ class Tab4Flow(tk.Frame):
         stem = re.escape(os.path.splitext(os.path.basename(path))[0])
         if ref is None:                                    # panel er position: 'Upload media' button theke
             ub = self._find(page, FLOW_CLICKABLE + ",div,span", r"^Upload media$")
+            if not ub:                                     # v3.5.5: panel bondho thakle age kholo (nahole sidebar e vul click hoy)
+                try:
+                    self._open_assets(page)
+                except (FlowStop, KeyboardInterrupt):
+                    raise
+                except Exception:
+                    pass
+                ub = self._find(page, FLOW_CLICKABLE + ",div,span", r"^Upload media$")
             ref = min(ub, key=_flow_area) if ub else None
         rx_row = lambda: [x for x in self._find(page, FLOW_CLICKABLE + ",div,li,span,p", stem)
                           if x["w"] < 700 and (ref is None or x["x"] > ref["x"] + 60)]
@@ -33079,7 +33271,7 @@ class Tab4Flow(tk.Frame):
             self._step(f"'Images' tab e click korchi (try {attempt + 1}/3)")
             # NOTE: Flow er BAM SIDEBAR er 'Images' na — shudhu panel er vitorer 'Images' (Upload media er upore, same column)
             tabs = [x for x in self._find(page, FLOW_CLICKABLE + ",div,span,li", self._word("Images"))
-                    if x["w"] < 420 and (ref is None or (ref["x"] - 60 <= x["x"] < ref["x"] + 220 and x["y"] < ref["y"]))]
+                    if x["w"] < 420 and (ref is not None and (ref["x"] - 60 <= x["x"] < ref["x"] + 220 and x["y"] < ref["y"]))]
             if tabs:
                 tb = min(tabs, key=_flow_area)
                 ok_img = False
@@ -33107,15 +33299,23 @@ class Tab4Flow(tk.Frame):
             rows = rx_row()
             if not rows:                                   # 3) search box e nam likhe khuji
                 self._step("Search assets e avatar er nam likhe khujchi")
-                inp = [x for x in self._find(page, 'input,[role="searchbox"],[role="combobox"],[contenteditable="true"]')
-                       if ref is None or x["x"] > ref["x"] - 50]
+                # v3.5.5: date dropdown (project selector) e jeno type na hoy — shudhu 'Search assets' input
+                inp = [x for x in self._find(page, 'input[placeholder*="Search" i],input[type="search"],[role="searchbox"]')
+                       if ref is None or x["x"] > ref["x"] + 100]
                 if inp:
-                    self._click_it(page, min(inp, key=lambda i: i["y"]))
+                    self._click_it(page, max(inp, key=lambda i: i["w"]))
                     self._fw(page, 250)
-                    page.keyboard.press("Control+A")
-                    page.keyboard.type(os.path.splitext(os.path.basename(path))[0], delay=15)
-                    self._fw(page, 1300)
-                    rows = rx_row()
+                    try:
+                        _tag = page.evaluate("(document.activeElement && document.activeElement.tagName) || ''")
+                    except Exception:
+                        _tag = ""
+                    if str(_tag).upper() in ("INPUT", "TEXTAREA"):
+                        page.keyboard.press("Control+A")
+                        page.keyboard.type(os.path.splitext(os.path.basename(path))[0], delay=15)
+                        self._fw(page, 1300)
+                        rows = rx_row()
+                    else:
+                        self._log("  search box e focus pawa jay ni \u2014 type korchi na (vul jaygay type thekate)", "warn")
             if not rows:                                   # Images tab e ekta-i image dekhale seta-i avatar
                 px = (ref["x"] + 60) if ref else 0
                 cand = [x for x in self._find(page, "div,li,span,p", r"(^|\s)Image$")
@@ -33200,9 +33400,52 @@ class Tab4Flow(tk.Frame):
         self._shot(page, "prompt")
         raise RuntimeError("Prompt box e text boshano gelo na")
 
-    def _submit(self, page):
+    def _tile_count(self, page, snip):
+        if not snip:
+            return None
+        try:
+            return int(page.evaluate(FLOW_JS_TILE_COUNT, [snip, FLOW_PROMPT_SEL]))
+        except Exception:
+            return None
+
+    def _prompt_empty(self, page):
+        b = self._prompt_box(page)
+        cur = " ".join(((b["val"] or b["text"]) if b else "").split())
+        return len(cur) < 3 or bool(re.search(r"What do you want to create", cur, re.I))
+
+    def _submit(self, page, sent=""):
+        """v3.5.5-fix4: submit hoyeche = prompt box khali HOY, othoba ei sentence er notun tile ashe.
+        1st try click, 2nd try Enter. Credit banner ashle FlowNoCredit."""
+        snip = " ".join(str(sent).split())[:30]
+        base = self._tile_count(page, snip)                  # click er AGE koyta tile chilo
+
+        def made():
+            c = self._tile_count(page, snip)
+            return base is not None and c is not None and c > base
+
+        def done_by_tile():
+            if not made():
+                return False
+            self._log("  notun video tile eseche (prompt box khali hoy ni) \u2014 submit hoyeche dhorlam", "warn")
+            try:
+                b = self._prompt_box(page)
+                if b is not None:
+                    self._click_it(page, b)
+                    page.keyboard.press("Control+A")
+                    page.keyboard.press("Delete")
+            except Exception:
+                pass
+            return True
+
+        def check_credit():
+            if self._credit_banner(page):
+                raise FlowNoCredit("Flow banner: credit has run out")
+
         for k in range(3):
             self._step(f"Submit (arrow) button click korchi (try {k + 1}/3)")
+            if done_by_tile():                               # ager try der e kaj korle abar click na (double video hobe na)
+                return
+            check_credit()
             self._ensure_create_view(page)
             tg, pill = self._find_agent_toggle(page), self._pill(page)
             ref = tg or pill
@@ -33217,26 +33460,36 @@ class Tab4Flow(tk.Frame):
                      if i["x"] >= right - 2 and abs(i["y"] + i["h"] / 2 - cy) < 40 and not i["disabled"]]
                 if c:
                     break
+                check_credit()
                 self._fw(page, 1000)
             self._human_pause(page, FLOW_PAUSE_BEFORE)
-            if c:
+            if done_by_tile():
+                return
+            check_credit()
+            b = self._prompt_box(page)
+            if c and k == 1 and b is not None:                # 1st click e kaj hoy ni -> keyboard Enter
+                self._log("  ager click e submit hoy ni \u2014 Enter chepe try korchi", "warn")
+                self._click_it(page, b)
+                page.keyboard.press("Enter")
+            elif c:
                 self._click_it(page, min(c, key=lambda i: i["x"]))
-            elif k == 2:                                      # shesh try: arrow pawa jay ni -> prompt box e Enter
+            elif k == 2 and b is not None:                    # shesh try: arrow pawa jay ni -> prompt box e Enter
                 self._log("  arrow button enabled pai ni \u2014 Enter chepe submit korchi", "warn")
-                b = self._prompt_box(page)
-                if b is not None:
-                    self._click_it(page, b)
-                    page.keyboard.press("Enter")
+                self._click_it(page, b)
+                page.keyboard.press("Enter")
             else:
                 self._log("  submit arrow ekhono disabled \u2014 abar try korchi", "warn")
                 continue
             self._human_pause(page, FLOW_PAUSE_AFTER)
-            for _ in range(20):                              # prompt box khali hole submit hoyeche
+            for _ in range(20):                              # prompt box khali ba notun tile = submit hoyeche
                 self._fw(page, 400)
-                b = self._prompt_box(page)
-                cur = " ".join(((b["val"] or b["text"]) if b else "").split())
-                if len(cur) < 3 or re.search(r"What do you want to create", cur, re.I):
+                if self._prompt_empty(page):
                     return
+                if done_by_tile():
+                    return
+        if done_by_tile():
+            return
+        check_credit()
         self._shot(page, "submit")
         raise RuntimeError("Submit (arrow) button click kaj kore ni")
 
