@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.5.5"
+APP_VERSION = "3.5.6"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -23044,8 +23044,105 @@ ANIM_LIM = os.path.join(ANIM_BASE, "limits.json")              # prottek Chrome 
 ANIM_OUT_CFG = os.path.join(ANIM_BASE, "output_dir.json")      # user er select kora Output folder
 ANIM_FIX_PROMPT = os.path.join(ANIM_BASE, "fix_prompt.txt")    # animate thik na hole Claude ke ei prompt jabe
 ANIM_FIX_DEFAULT = "last er ta thik vbe animate hocche na"
+ANIM_TEST_PROMPT = os.path.join(ANIM_BASE, "test_prompt.txt")  # prottek animation prompt er sathe jabe (khali = bondho)
+ANIM_TEST_DEFAULT_OLD = (
+    "Rules for the animation prompt above:\n\n"
+    "Build: one self-contained offline HTML file (no external assets), 16:9, scales to any screen, autoplays "
+    "within 2 seconds, loops smoothly. Include every element and action in my prompt. Make it beautiful.\n\n"
+    "Test: run it in a headless browser, take screenshots at 0%, 20%, 40%, 60%, 80% and 100% of one loop, "
+    "and look at each one carefully. Check:\n"
+    "- no console errors, no freeze or blank frame\n"
+    "- everything moves correctly until the very end, and the loop restarts cleanly\n"
+    "- all elements present, in the right order and position (nothing floating, detached, overlapping, "
+    "cut off or off screen)\n"
+    "- characters stay consistent, text is readable\n\n"
+    "Fix every problem and test again until all pass.\n\n"
+    "Deliver: only the final HTML file as a download. No video or GIF, no screenshots, no code in chat. "
+    "If you could not test something, say so."
+)
+ANIM_TEST_DEFAULT_V357 = (
+    "Rules for the animation prompt above:\n\n"
+    "Build: one self-contained offline HTML file (no external assets), 16:9, scales to any screen, autoplays "
+    "within 2 seconds, loops smoothly. Include every element and action in my prompt. Make it beautiful.\n"
+    "Build every character as ONE group (head, neck, body, arms, legs all inside it) so it always moves as "
+    "one piece; head, neck and body must overlap slightly so there is never a gap between them.\n\n"
+    "Test: run it in a headless browser, take screenshots at 0%, 20%, 40%, 60%, 80% and 100% of one loop, "
+    "and look at each one carefully. Check:\n"
+    "- no console errors, no freeze or blank frame\n"
+    "- everything moves correctly until the very end, and the loop restarts cleanly\n"
+    "- all elements present, in the right order and position (nothing floating, detached, overlapping, "
+    "cut off or off screen)\n"
+    "- characters stay consistent, text is readable\n\n"
+    "Fix every problem and test again until all pass.\n\n"
+    "Deliver: only the final HTML file as a download. No video or GIF, no screenshots, no code in chat. "
+    "If you could not test something, say so."
+)
+ANIM_TEST_DEFAULT = (
+    "Rules for the animation prompt above:\n\n"
+    "Build: one self-contained offline HTML file (no external assets), 16:9, scales to any screen, autoplays "
+    "within 2 seconds, loops smoothly. Include every element and action in my prompt. Make it beautiful.\n"
+    "Build every character as ONE group (head, neck, body, arms, legs all inside it) so it always moves as "
+    "one piece; head, neck and body must overlap slightly so there is never a gap between them.\n\n"
+    "Physics and logic (very important): before coding, decide the layout and write it as short comments in the code - "
+    "which way the main subject faces and moves, where the road / path runs, what the ground and background do. "
+    "Then obey it: everything that moves faces the way it moves (a vehicle's headlight, handlebar and driver are at the "
+    "front, passengers behind); when the subject travels, the ground, road marks and background scroll the opposite way "
+    "(near layers faster than far ones) and wheels / legs turn the right way; a side-view vehicle needs a road that runs "
+    "horizontally across the frame (never a road receding to a vanishing point behind a side-on vehicle - it would look "
+    "like it is crossing the road); wheels touch the road, characters sit on seats inside the vehicle and move with it, "
+    "nothing floats; if the prompt says it is stuck, the wheels may spin but nothing travels; keep the left / right "
+    "layout and the proportions exactly as the prompt describes; if the prompt gives no direction, choose the one that "
+    "matches the scene layout (travelling toward the main landmark) and keep it for the whole animation.\n\n"
+    "Test: run it in a headless browser, take screenshots at 0%, 20%, 40%, 60%, 80% and 100% of one loop, "
+    "and look at each one carefully. Check:\n"
+    "- no console errors, no freeze or blank frame\n"
+    "- everything moves correctly until the very end, and the loop restarts cleanly\n"
+    "- all elements present, in the right order and position (nothing floating, detached, overlapping, "
+    "cut off or off screen)\n"
+    "- direction, facing, wheel spin, scrolling and road geometry all agree with each other and with the prompt\n"
+    "- characters stay consistent, text is readable\n\n"
+    "Fix every problem and test again until all pass.\n\n"
+    "Deliver: only the final HTML file as a download. No video or GIF, no screenshots, no code in chat. "
+    "If you could not test something, say so."
+)
 ANIM_MAX_FIX = 2            # ekta file er jonno maximum koybar fix prompt pathabe
 ANIM_CHECK_SECS = 9         # ekta file koto second dhore dekhbe (loop er majhe crash dhorar jonno)
+# v3.5.6: Visual review — app nijei screenshot nie notun Claude chat (reviewer) e pathay, bhul thakle fix prompt jay
+ANIM_SHOT_SECS = 7          # default: koto second er majhe screenshot nibe (Start tab e bodlano jay)
+ANIM_SHOT_COUNT = 6         # koyta screenshot (shoman bebodhane, prothom ta 0s, shesh ta ANIM_SHOT_SECS)
+ANIM_SHOT_CHOICES = (4, 5, 6, 7, 8, 10, 12, 15, 20, 30)
+ANIM_REVIEW_FIX_IN_PLACE = True   # v3.5.9: reviewer chat e bhul pele oikhanei fix kore notun HTML dey (ager chat e ferot giye alada Fix command pathate hoy na)
+ANIM_REVIEW_DEFAULT = """You are a strict QA reviewer for an HTML animation. I attached the animation file (HTML) and {n} screenshots of it playing in a browser, taken by an app at equal intervals over {secs} seconds:
+{shots}
+
+The animation was requested with this prompt (this is what must be in it):
+-----
+{prompt}
+-----
+
+STEP 1 - Read the HTML code first (do not run it). Note down from the code: (a) which way every vehicle / character / creature FACES (where its front, headlight, steering, eyes and feet point); (b) which way it MOVES, if it moves; (c) which way the ground and background scroll; (d) which way wheels / legs rotate or step; (e) where the camera moves. Then compare all of that with the screenshots.
+
+STEP 2 - Check PHYSICS and LOGIC. Report every violation:
+1. Facing = movement. Anything that moves must face the way it moves. A vehicle's front (headlight, handlebar, driver) points the way it travels; the driver sits at the front, passengers behind. If the prompt gives a direction (left / right / toward X) it must match. If the prompt gives NO direction, infer it from the scene layout (for example it approaches a landmark on the right but faces left = wrong) and from the story logic in the prompt; say which way it faces and whether that is consistent.
+2. Motion relative to the scene. If the subject travels, the ground, road marks and background must scroll the opposite way (near layers faster than far layers), or the camera must follow it. If the whole scene is static while the subject is meant to move, or the subject slides while its wheels / legs do not turn, that is an error. If the prompt says it is stuck or stopped, wheels may spin but neither the subject nor the scenery may travel.
+3. Road / path geometry. The vehicle's long axis must be parallel to the road it is on. A side-view vehicle on a road that recedes into the picture toward a vanishing point looks like it is CROSSING the road - that is wrong. Either the road runs horizontally across the frame behind a side-view vehicle, or the vehicle is drawn in perspective along the road. Wheels must touch the road surface and stay on the road (not floating, not on the grass) unless the prompt says otherwise.
+4. Wheels and limbs. Wheel spin direction matches travel direction (clockwise on screen when moving right, counter-clockwise when moving left) and the spin speed roughly matches the speed (no sliding, no backwards wagon-wheel look). Walking / running legs step in the travelling direction.
+5. Contact and gravity. Nothing floats, hovers, sinks into the ground or passes through solid objects unless the prompt says so (ghost, magic). Shadows or contact marks lie under the object. Characters sit ON seats with feet on the floor, hands on the controls they use, bodies inside the vehicle and moving with it.
+6. Consistency. Same scale and proportions for characters / objects in every screenshot (a person must not be bigger than a door or vehicle unless the prompt says so); fixed things (buildings, trees, wells, poles) keep the same left / right positions relative to each other; light sources light the right side (a headlight shines forward, shadows fall away from the light); nothing mirrored or flipped (for example a head facing the other way from its body).
+7. Time logic. Events happen in the order and at the times given in the prompt (the screenshot at that second must show that action); the described camera move is present; nothing teleports or pops between screenshots; the loop restarts cleanly.
+8. Completeness. Every element, character, object, expression and effect named in the prompt exists (say what is missing); nothing is detached (head from neck / body), cut off, wrongly overlapping, off screen or blank; text is readable.
+9. Real progression. The screenshots must show real motion, not the same picture.
+
+TIMING NOTE (important, to avoid false alarms): the screenshots are taken by an app in real time, so each one is only approximately at its stated second (about 0.5 s of error). The last screenshot may fall at the very end of the loop, or just after the loop restarted, so it can look like the first frame - that is normal and is NOT an error. Do NOT report a loop restart, or a timing difference smaller than about 1 second, as a problem. Report timing only when an event the prompt asks for is clearly missing or clearly in the wrong order.
+
+Be strict about anything that breaks the logic of the story even if it looks pretty. Judge mainly by the screenshots and use the code to confirm directions and motion. While reviewing, do not run or render anything yourself and do not use tools.
+
+Reply format:
+A) If EVERYTHING passes, reply with exactly: OK   (nothing else, and do not create any file).
+B) Otherwise do BOTH of these in this ONE reply, in this order:
+   1. A short numbered list of the problems (max 10, most serious first). Each item: which screenshot(s), what is wrong, where in the picture, and a one-line concrete fix (for example: mirror the toto group horizontally so the headlight is on the right, facing the Raybari). No code in this list, no introduction, no long explanation.
+   2. Then IMMEDIATELY create the COMPLETE FIXED animation as ONE self-contained HTML artifact (a real file I can download, from <!DOCTYPE html> to </html>) that fixes EVERY problem in your list and changes NOTHING else: no new details, no redesign of characters, outfits, colours, props, style or timing, and no "improvements" that are not in your list. Before you create it, re-check the physics and logic of the whole animation (facing = movement direction, ground / background scrolling and wheel spin directions, road geometry, wheels on the road, characters seated inside the vehicle and moving with it) and make sure fixing one problem does not break another. Never paste the code in the chat.
+"""
 ANIM_OLD_DEFAULT = (
     "Create a 2D animation scene based on the script below.\n"
     "Style: clean flat 2D cartoon, bright colors, smooth motion, simple backgrounds.\n"
@@ -23070,7 +23167,8 @@ ANIM_LIMIT_RE = re.compile(
     r"free usage returns|out of free messages|free messages return|keep chatting with claude|"
     r"you.?ve hit your|out of messages|too many messages)", re.I)
 ANIM_LIMIT_STRICT_RE = re.compile(
-    r"(free usage returns|out of free messages|free messages return|Keep chatting with Claude|Upgrade to keep chatting|hit your \d+-hour (message )?limit)", re.I)
+    r"(free usage returns|out of free messages|free messages return|Keep chatting with Claude|Upgrade to keep chatting|hit your \d+-hour (message )?limit|"
+    r"Paused:?\s*Your (free )?usage)", re.I)
 # Prompt submit korar por limit popup ashle: Chrome bondho korar age popup er X e click kore eto second dekhbe HTML toiri hocche kina
 ANIM_LIMIT_RECHECK_SECS = 45
 _ANIM_RESET_RE = re.compile(r"(?:(?:resets?|returns?)\s+at|until)\s+(\d{1,2}):(\d{2})\s*([AaPp])\.?[Mm]")
@@ -23198,6 +23296,46 @@ def anim_bad_clear(outd, num):
             os.remove(os.path.join(anim_bad_dir(outd), fn))
         except Exception:
             pass
+
+
+def anim_pending_dir(outd):
+    return os.path.join(outd, "_pending")
+
+
+def anim_pending_set(outd, num, path):
+    """v3.5.8: HTML download hoyeche kintu check/review shesh hoyni — marker rakhe. Porer Start e notun kore generate na kore shudhu check hobe."""
+    try:
+        d = anim_pending_dir(outd)
+        os.makedirs(d, exist_ok=True)
+        atomic_write(os.path.join(d, f"{num}.json"), json.dumps({"path": os.path.abspath(path), "t": time.time()}))
+    except Exception:
+        pass
+
+
+def anim_pending_clear(outd, num):
+    try:
+        os.remove(os.path.join(anim_pending_dir(outd), f"{num}.json"))
+    except Exception:
+        pass
+
+
+def anim_pending_find(outd, num):
+    """-> check baki HTML file er path ba None."""
+    f = os.path.join(anim_pending_dir(outd), f"{num}.json")
+    if not os.path.isfile(f):
+        return None
+    p = None
+    try:
+        with open(f, encoding="utf-8") as fh:
+            p = (json.load(fh) or {}).get("path")
+    except Exception:
+        p = None
+    if not (p and os.path.isfile(p)):
+        p = anim_find_html(outd, num)
+    if p and os.path.isfile(p):
+        return p
+    anim_pending_clear(outd, num)
+    return None
 
 
 def anim_find_html(outd, num):
@@ -23971,6 +24109,10 @@ class AnimBad(Exception):
     """Fix prompt pathiye-o animation thik hoyni."""
 
 
+class AnimReviewFail(AnimBad):
+    """v3.5.7: reviewer chat e 2 bar-e (limit / bhenge giye) review kora jayni."""
+
+
 def anim_unwrap(text):
     """Claude er '{"language":"html","code":"..."}' wrapper ba ```html fence thakle bhitorer asol HTML ber kore.
     -> (text, bodle_gelo?)"""
@@ -23989,6 +24131,37 @@ def anim_unwrap(text):
     if m and "<" in m.group(1):
         return m.group(1), True
     return text, False
+
+
+ANIM_MIN_HTML_CHARS = 1500       # v3.5.7: er theke chhoto hole download howa file puro animation HTML na
+ANIM_REVIEW_TRIES = 2            # v3.5.7: reviewer chat e limit / bhenge gele notun chat e koybar chesta korbe
+
+
+def anim_full_html(text):
+    """v3.5.7: download howa / tule ana text ta puro animation HTML kina. -> (ok, reason)
+    (413 byte er ekta chhoto script, majhpothe kata file ba HTML na emon jinis nebe na)"""
+    t, _ = anim_unwrap(text or "")
+    t = t or ""
+    low = t.lower()
+    n = len(t.strip())
+    if n < ANIM_MIN_HTML_CHARS:
+        return False, f"khub chhoto ({n} character)"
+    if "<!doctype" not in low and "<html" not in low:
+        return False, "<!DOCTYPE / <html nei — puro HTML file na"
+    if "</html>" not in low:
+        return False, "</html> nei — majhpothe kata"
+    if low.count("<script") > low.count("</script"):
+        return False, "</script> nei — majhpothe kata"
+    if not re.search(r"<canvas|<svg|requestanimationframe|@keyframes|animation|settimeout|setinterval", low):
+        return False, "animation er kono lakkhon nei"
+    return True, ""
+
+
+def anim_file_full_html(path):
+    try:
+        return anim_full_html(read_text(path))
+    except Exception as e:
+        return False, f"file pora jayni ({str(e)[:60]})"
 
 
 def anim_static_check(path):
@@ -24040,6 +24213,15 @@ def anim_claude_reason(why):
     """Check er fail-er karon (ja app dhorte parse) Claude ke bojhanor jonno English e. Karon na jana thakle "" dey
     — tokhon shudhu Prompt section er Fix prompt-i jabe."""
     w = (why or "").strip()
+    if w.startswith("Reviewer:"):
+        lst = w[len("Reviewer:"):].strip()
+        return ("Detected problems: an independent reviewer looked at screenshots of your animation (taken at equal "
+                "intervals while it played) and found these problems:\n" + lst + "\n\n"
+                "Fix every one of these problems and keep everything else (story, characters, design) exactly the same. "
+                "Before replying, re-check the physics and logic of the whole animation: facing = movement direction, "
+                "ground / background scrolling and wheel spin directions, road geometry (vehicle parallel to its road), "
+                "wheels on the road, characters seated inside the vehicle and moving with it - and make sure fixing one "
+                "problem does not break another. Reply with the complete updated file.")
     if w.startswith("JS error: "):
         msg, _, tail = w[len("JS error: "):].partition(" \u2014 ")
         t = f"Detected problem: the page throws a JavaScript error: {msg}. "
@@ -24189,6 +24371,65 @@ class AnimChecker:
                     pass
 
 
+def _anim_capture(checker, path, secs, n, stop=None):
+    """v3.5.6: HTML file headless Chrome e khule {secs} second er majhe {n} ta shoman bebodhane screenshot (JPEG bytes) nay.
+    -> [(second, bytes), ...]   prothom ta 0s, shesh ta secs."""
+    ok, why, _note = anim_static_check(path)
+    if not ok:
+        raise RuntimeError(why)
+    import pathlib
+    br = checker._browser()
+    ctx = None
+
+    def chk_stop():
+        if stop is not None and stop.is_set():
+            raise AnimStop()
+    try:
+        ctx = br.new_context(viewport={"width": 1280, "height": 720})
+        page = ctx.new_page()
+
+        def snap():
+            chk_stop()
+            return page.screenshot(type="jpeg", quality=85)
+
+        def wait(ms):
+            chk_stop()
+            page.wait_for_timeout(ms)
+        try:
+            page.goto(pathlib.Path(os.path.abspath(path)).as_uri(), wait_until="domcontentloaded", timeout=20000)
+        except Exception as e:
+            raise RuntimeError("page load hoyni: " + (str(e).splitlines() or [""])[0][:100])
+        t0 = time.time()                    # v3.5.9: ghori page load theke shuru (age warm-up er pore shuru hoto, tai shesh shot-gulo loop er bahire porto)
+        wait(400)
+        a = snap(); ta = time.time() - t0; wait(500)
+        b = snap()
+        if not _anim_differ(a, b):          # auto-play na hole click/key diye shuru hoy kina (check er moto)
+            try:
+                page.mouse.move(640, 360)
+                page.mouse.click(640, 360)
+                page.keyboard.press("Space")
+            except Exception:
+                pass
+            wait(300)
+        shots = [(round(ta, 1), a)]          # warm-up er prothom shot-i prothom (sotti shomoy soho)
+        step = float(secs) / max(1, n - 1)
+        for i in range(1, n):
+            target = i * step
+            while True:
+                rem = t0 + target - time.time()
+                if rem <= 0:
+                    break
+                wait(int(min(rem * 1000, 250)) + 1)
+            shots.append((round(time.time() - t0, 1), snap()))      # asol shomoy (page load theke)
+        return shots
+    finally:
+        if ctx is not None:
+            try:
+                ctx.close()
+            except Exception:
+                pass
+
+
 class AnimHub:
     """Shob thread er shared state. Ekta 'task' = ekta prompt box (tar baki prompt gulo) = ekta chat."""
 
@@ -24211,6 +24452,9 @@ class AnimHub:
         self.claimed = set()       # ekhon kon profile kono thread e use hocche
         self.bad = set()           # login nei / window bondho — ei run e baad
         self.fix_prompt = ""       # animation thik na hole Claude ke ja pathabe (Prompt section er Fix prompt box)
+        self.review_on = False     # v3.5.6: screenshot + notun chat e reviewer
+        self.review_secs = ANIM_SHOT_SECS
+        self.all_limited = False   # v3.5.11: shob Chrome profile er limit shesh hoye kaj thame gele True
 
     def pick_profile(self):
         """-> (profile | None, hopeless). Limit nei + kono thread e use hocche na + onno Chrome e khola nei emon profile."""
@@ -24231,6 +24475,23 @@ class AnimHub:
                 return p, False
         return None, False
 
+    def all_profiles_limited(self):
+        """v3.5.11: login-ache emon shob Chrome profile ekhon limit e (reset somoy ekhono ashe nai) kina."""
+        now = time.time()
+        with self.lock:
+            usable = [p for p in self.profs if p["dir"] not in self.bad]
+            return bool(usable) and all(anim_lim_until(p["dir"]) > now for p in usable)
+
+    def stop_for_limit(self):
+        """v3.5.11: shob Chrome er limit — aar opekkha na kore kaj thamao (cholte thaka kono thread nei, tai shob thread nijei ber hobe)."""
+        with self.lock:
+            first = not self.all_limited
+            self.all_limited = True
+            self.draining.set()
+        if first:
+            self.log("\u26d4 Shob Chrome profile er Claude limit shesh \u2014 kaj thamano holo "
+                     "(PC Shutdown/Sleep select kora thakle seta hobe)", "err")
+
     def unclaim(self, prof, bad=False):
         with self.lock:
             self.claimed.discard(prof["dir"])
@@ -24248,6 +24509,11 @@ class AnimHub:
 
     def fix_text(self):
         return (self.fix_prompt or "").strip() or ANIM_FIX_DEFAULT
+
+    def with_test(self, text):
+        """Animation prompt er niche Test prompt jure dey (khali thakle shudhu animation prompt)."""
+        t = (getattr(self, "test_prompt", "") or "").strip()
+        return text.strip() + "\n\n" + t if t else text
 
     def first_prompt(self):
         """Prompt section er prompt — prottek notun chat e age eta jay (box prompt pore)."""
@@ -24740,6 +25006,9 @@ class AnimWorker:
                     self.log("Kono usable Chrome profile nei — ei thread bondho", "err")
                     return
                 if pr is None:
+                    if hub.all_profiles_limited():          # v3.5.11: shob profile limit e — reset er opekkha na kore kaj thamo
+                        hub.stop_for_limit()
+                        return
                     if time.time() - note_t > 60:
                         note_t = time.time()
                         self.log(hub.no_profile_msg(), "warn")
@@ -24814,7 +25083,12 @@ class AnimWorker:
             hub.set_status(job, "run")
             t0 = time.time()
             try:
-                if job.get("repair") and os.path.isfile(job["repair"]):
+                if job.get("pending") and os.path.isfile(job["pending"]):
+                    dest = job["pending"]                     # v3.5.8: file ager-i download ache — shudhu check (notun chat e)
+                    job["_ckonly"] = True
+                    self.log(f"{label} file age-i download ache — notun kore generate na, shudhu check hocche", "info")
+                    fresh = True
+                elif job.get("repair") and os.path.isfile(job["repair"]):
                     dest = self._repair_job(job, label)       # bad file upload kore fix — notun kore generate na
                     fresh = True                              # porer prompt notun chat + Prompt section diye shuru
                 else:
@@ -24827,15 +25101,30 @@ class AnimWorker:
                             self.log("Response shesh — ebar box er prompt pathano hocche")
                         fresh = False
                     job["_cards0"] = self._card_count()          # ei prompt pathanor age chat e koyta artifact card chhilo
-                    self._say(job["text"])
+                    self._say(hub.with_test(job["text"]))
                     self.log("Claude file toiri shesh koreche — download hocche")
                     self._wait(1500)
                     dest = self._grab(job)
+                if dest:                                   # v3.5.8: check shesh na howa porjonto marker thakbe (limit / crash hole-o file harabe na)
+                    anim_pending_set(job["out"], job["num"], dest)
+                    job["pending"] = dest
                 self._check_fix(job, label, dest)
+                anim_pending_clear(job["out"], job["num"])
+                job.pop("pending", None)
+                job.pop("_ckonly", None)
+                if job.pop("_need_fresh", False):          # v3.5.6: reviewer theke ager chat e ferot jawa gelo na
+                    fresh = True
             except AnimLimit as ex:
                 if ex.args and ex.args[0] == "pre":
                     hub.give_back(task, job)
                     hub.set_status(job, "queued")
+                    raise
+                if job.get("pending") and os.path.isfile(job["pending"]):
+                    # v3.5.8: file download hoye gese, shudhu check/review er somoy limit — file thakbe, onno account e (ba porer Start e) shudhu check hobe
+                    job.pop("_need_fresh", None)
+                    hub.give_back(task, job)
+                    hub.set_status(job, "queued")
+                    self.log(f"{label} file save ache (check baki) — limit hoyeche, onno account e shudhu check hobe", "warn")
                     raise
                 job["limit_hits"] = job.get("limit_hits", 0) + 1
                 if job["limit_hits"] >= 2:
@@ -24854,11 +25143,25 @@ class AnimWorker:
                 hub.set_status(job, "queued")
                 raise
             except AnimBad as ex:
+                rf = isinstance(ex, AnimReviewFail)
+                if rf:
+                    # v3.5.8: review kora jayni (reviewer chat bhenge gese) — file bhul na, save thakbe; porer Start e shudhu check hobe
+                    job.pop("_bad_dest", None)
+                    job.pop("_ckonly", None)
+                    hub.set_status(job, "queued")
+                    self.log(f"{label} review hoyni ({ex}) — file save ache, porer Start e notun kore generate na kore shudhu check hobe", "warn")
+                    fresh = True
+                    self._wait(3000)
+                    continue
                 self._drop_bad(job, str(ex))
+                anim_pending_clear(job["out"], job["num"])
                 hub.add_failed()
                 hub.set_status(job, "fail")
-                self.log(f"{label} FAIL — {ANIM_MAX_FIX} bar fix prompt diye-o animation thik hoyni ({ex}). "
-                         f"File bad dewa holo, porer prompt e jachhi", "err")
+                if rf:
+                    self.log(f"{label} FAIL \u2014 {ex}. File bad dewa holo, porer prompt e jachhi", "err")
+                else:
+                    self.log(f"{label} FAIL — {ANIM_MAX_FIX} bar fix prompt diye-o animation thik hoyni ({ex}). "
+                             f"File bad dewa holo, porer prompt e jachhi", "err")
                 fresh = True
                 self._wait(3000)
                 continue
@@ -24928,16 +25231,24 @@ class AnimWorker:
             except Exception:
                 pass
 
-    def _attach(self, path):
-        """Claude chat e file attach kore, upload shesh howa porjonto opekkha kore."""
+    def _attach(self, path, _clean=True):
+        """Claude chat e file (ba file er list) attach kore, upload shesh howa porjonto opekkha kore."""
+        paths = [path] if isinstance(path, str) else list(path)
         page = self.page
-        name = os.path.basename(path)
+        if _clean:
+            self._dismiss_popups()
+            self._ensure_clean_composer("attach er age")
+        self._att_done = True
         done = False
         try:
-            page.locator("input[type=file]").first.set_input_files(path, timeout=8000)
+            page.locator("input[type=file]").first.set_input_files(paths if len(paths) > 1 else paths[0], timeout=8000)
             done = True
         except Exception:
             pass
+        if not done and len(paths) > 1:          # ekshathe hoyni — ekta ekta kore
+            for p1 in paths:
+                self._attach(p1, False)
+            return
         if not done:
             for mk in (lambda: page.locator('button[aria-label*="attach" i], button[aria-label*="upload" i], '
                                             'button[aria-label*="add files" i]').first,
@@ -24952,7 +25263,7 @@ class AnimWorker:
                             page.get_by_text(re.compile(r"^\s*Upload (a )?files?", re.I)).first.click(timeout=2500)
                         except Exception:
                             pass
-                    fc.value.set_files(path)
+                    fc.value.set_files(paths[0])
                     done = True
                     break
                 except Exception:
@@ -24962,15 +25273,18 @@ class AnimWorker:
                         pass
         if not done:
             raise RuntimeError("file upload korar button paoa jayni")
-        for _ in range(40):                      # file er naam chat box e dekha jawa porjonto
+        names = [os.path.basename(x) for x in paths
+                 if os.path.splitext(x)[1].lower() not in (".png", ".jpg", ".jpeg", ".webp", ".gif")]
+        for _ in range(40 if names else 3):      # file er naam chat box e dekha jawa porjonto (chhobi hole shudhu ektu opekkha)
             self._wait(1000)
             try:
-                if page.get_by_text(name).first.is_visible():
+                if all(page.get_by_text(nm).first.is_visible() for nm in names):
                     break
             except Exception:
                 pass
-        self._wait(2500)                         # upload shesh howar jonno ektu beshi somoy
-        self.log(f"  file upload hoyeche: {name}", "ok")
+        self._wait(2500 + 700 * (len(paths) - len(names)))       # upload shesh howar jonno ektu beshi somoy
+        self.log(f"  file upload hoyeche: {', '.join(os.path.basename(x) for x in paths[:2])}"
+                 + (f" +{len(paths) - 2} ta" if len(paths) > 2 else ""), "ok")
 
     def _repair_job(self, job, label):
         """Notun chat e bad HTML file upload kore + Fix prompt + karon pathay. Claude thik kora file dey."""
@@ -25006,9 +25320,177 @@ class AnimWorker:
         self._wait(1500)
         return self._grab(job)
 
+    @staticmethod
+    def _one(why):
+        return " | ".join(x.strip() for x in (why or "").splitlines() if x.strip())[:400]
+
+    def _shots(self, dest, secs):
+        """Check Chrome (headless) e screenshot gulo nay. -> [(second, jpeg bytes), ...]"""
+        sem = getattr(self.hub, "chk_sem", None)
+        if sem is not None:
+            while not sem.acquire(timeout=0.5):
+                if self.hub.stop.is_set():
+                    raise AnimStop()
+        try:
+            if self._chk is None:
+                self._chk = AnimChecker(self.pw)
+            return _anim_capture(self._chk, dest, secs, ANIM_SHOT_COUNT, self.hub.stop)
+        finally:
+            if sem is not None:
+                sem.release()
+
+    def _back_to_chat(self, url, nmsg):
+        """Reviewer chat theke ager (animation er) chat e ferot. -> True/False"""
+        try:
+            self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            for _ in range(30):
+                self._wait(1000)
+                self._dismiss_popups()
+                if self._composer() is not None and self._resp_count() > 0:
+                    break
+            self._wait(1000)
+            self._nmsg = nmsg
+            return self._composer() is not None
+        except (AnimStop, AnimClosed):
+            raise
+        except Exception:
+            return False
+
+    @staticmethod
+    def _review_parse(txt):
+        """Reviewer er reply -> (True, "") OK / (False, "Reviewer: ...") bhul / (None, "") bojha gelo na"""
+        t = (txt or "").strip()
+        if not t:
+            return None, ""
+        t = re.sub(r"^\s*claude responded:\s*", "", t, flags=re.I)        # v3.5.9: UI er extra lekha (Claude responded / Ran a command ...) bad
+        t = "\n".join(ln for ln in t.splitlines()
+                      if not re.match(r"^\s*(ran|read|viewed|edited|created|searched|shared|added to memory|checking|adding|refining)\b[^.]{0,80}$", ln, re.I))
+        m = re.search(r"```|<!doctype html|<html", t, re.I)        # v3.5.9: reviewer chat e code likhe felle shei ongsho bad
+        if m:
+            t = t[:m.start()].strip()
+            if not t:
+                return None, ""
+        lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
+        items = [ln for ln in lines if re.match(r"^(\d+\s*[.)]|[-\u2022*])\s+\S", ln)]
+        if not items:
+            if re.match(r"^\W*ok\b", t, re.I) or re.search(r"\b(no (problems?|issues?)|looks? (good|fine)|all good)\b", t, re.I):
+                return True, ""
+            return False, "Reviewer: " + t[:800]
+        return False, "Reviewer:\n" + "\n".join(items[:10])[:1400]
+
+    def _review_grab_fix(self, job, label, rc0):
+        """v3.5.9: reviewer chat e bhul list er pore Claude fix kora HTML artifact dile seta download kore job["_rfixed"] e rakhe."""
+        job.pop("_rfixed", None)
+        try:
+            for _ in range(6):                          # artifact card ashte ektu somoy lage
+                if self._card_count() > rc0:
+                    break
+                self._wait(1500)
+            if self._card_count() <= rc0:
+                self.log("  reviewer fix kora file dayni — ager chat e Fix prompt diye fix hobe", "warn")
+                return
+            self.log(f"  {label} reviewer fix kora HTML diyeche — oi chat theke download hocche")
+            job["_cards0"] = rc0
+            d2 = self._grab(job)
+            if d2 and anim_file_full_html(d2)[0]:
+                job["_rfixed"] = d2
+            elif d2:
+                self.log("  reviewer er file puro HTML na — ager chat e Fix prompt diye fix hobe", "warn")
+        except (AnimStop, AnimLimit, AnimLogin, AnimClosed):
+            raise
+        except Exception as e:
+            self.log(f"  reviewer er fix kora file download hoyni ({(str(e).splitlines() or ['?'])[0][:80]}) — ager chat e Fix prompt diye fix hobe", "warn")
+        finally:
+            job.pop("_cards0", None)
+
+    def _review(self, job, label, dest):
+        """v3.5.6: screenshot nie notun chat e (reviewer) pathay. -> (True, "") / (False, "Reviewer: ...") / (None, reason)
+        Reviewer chat e jawar age animation chat er URL rakhe, shesh e oi chat e ferot ashe (fix oikhanei jabe)."""
+        hub = self.hub
+        if not getattr(hub, "review_on", False):
+            return True, ""
+        if os.path.splitext(dest or "")[1].lower() not in (".html", ".htm"):
+            return True, ""
+        secs = int(getattr(hub, "review_secs", ANIM_SHOT_SECS) or ANIM_SHOT_SECS)
+        chat_url = self.page.url or ""
+        if "/chat/" not in chat_url and not job.get("_ckonly"):
+            self.log("  visual review hoyni (chat er URL paoa jayni) — file rekhe dilam", "warn")
+            return None, "chat URL nei"
+        tmp = None
+        try:
+            self.log(f"  {label} screenshot nichhi ({ANIM_SHOT_COUNT} ta, {secs}s er majhe)")
+            shots = self._shots(dest, secs)
+            tmp = tempfile.mkdtemp(prefix="anim_review_")
+            files, desc = [], []
+            for i, (sec, data) in enumerate(shots, 1):
+                fp = os.path.join(tmp, f"shot_{i}_t{sec:g}s.jpg")
+                with open(fp, "wb") as fh:
+                    fh.write(data)
+                files.append(fp)
+                desc.append(f"- shot_{i}_t{sec:g}s.jpg = {sec:g} s")
+            msg = (ANIM_REVIEW_DEFAULT.replace("{n}", str(len(files))).replace("{secs}", f"{secs:g}")
+                   .replace("{shots}", "\n".join(desc)).replace("{prompt}", (job.get("text") or "").strip()))
+            nmsg0 = self._nmsg
+            res = (None, "")
+            broke = ""
+            for att in range(1, ANIM_REVIEW_TRIES + 1):          # v3.5.7: limit / bhenge gele notun chat e abar (max 2 bar)
+                res = (None, "")
+                try:
+                    self.log(f"  reviewer chat (notun) e screenshot + HTML pathachhi ({att}/{ANIM_REVIEW_TRIES})")
+                    self._goto_new()
+                    self._attach([dest] + files)
+                    rc0 = self._card_count()
+                    reply = self._say(msg)
+                    res = self._review_parse(reply)
+                    if res[0] is False and ANIM_REVIEW_FIX_IN_PLACE:
+                        self._review_grab_fix(job, label, rc0)      # v3.5.9: reviewer nijei fix korle oi chat theke notun file nei
+                    if res[0] is None:
+                        broke = "reviewer er reply bojha gelo na / khali"
+                except AnimLimit:
+                    raise                      # v3.5.8: ei account e limit — same account e abar na, onno account e check hobe (file save thake)
+                except (AnimStop, AnimLogin, AnimClosed):
+                    raise
+                except Exception as e:
+                    broke = "reviewer chat e error (" + (str(e).splitlines() or ["?"])[0][:80] + ")"
+                if res[0] is not None:
+                    break
+                if att < ANIM_REVIEW_TRIES:
+                    self.log(f"  {broke} \u2014 notun chat e abar review pathachhi", "warn")
+                    self._wait(2000)
+            if res[0] is None:
+                job["_need_fresh"] = True
+                raise AnimReviewFail(f"visual review {ANIM_REVIEW_TRIES} bar-e hoyni ({broke})")
+            if res[0] is False and job.get("_rfixed"):
+                job["_need_fresh"] = True                       # v3.5.9: reviewer chat theke fix howa file peyechi — ager chat e ferot lagbe na
+                self.log("  visual review: bhul peyechhe, reviewer nijei fix kore dilo \u2014 " + self._one(res[1]), "warn")
+            elif res[0] is False and job.get("_ckonly"):
+                job["_need_fresh"] = True                       # v3.5.8: check-only — ager animation chat nei, fix notun chat e file upload kore hobe
+                self.log("  visual review: bhul peyechhe \u2014 " + self._one(res[1]), "warn")
+            elif res[0] is False:
+                # bhul peyechhe — fix ager (animation er) chat e jabe, tai oikhane ferot jete hobe
+                if not self._back_to_chat(chat_url, nmsg0):
+                    job["_need_fresh"] = True
+                    self.log("  ager chat e ferot jawa gelo na — porer prompt notun chat e jabe", "warn")
+                    self.log("  reviewer bhul peyechhe kintu fix pathano jachhe na (chat nei) \u2014 file rekhe dilam", "warn")
+                    return None, "chat ferot jayni"
+                self.log("  visual review: bhul peyechhe \u2014 " + self._one(res[1]), "warn")
+            else:
+                job["_need_fresh"] = True                       # review OK — ager chat e ferot lagbe na, porer prompt notun chat e
+                self.log("  visual review \u2713 (reviewer: OK)", "ok")
+            return res
+        except (AnimStop, AnimLimit, AnimLogin, AnimClosed, AnimReviewFail):
+            raise
+        except Exception as e:
+            self.log(f"  visual review hoyni ({(str(e).splitlines() or ['?'])[0][:100]}) — file rekhe dilam", "warn")
+            return None, str(e)[:100]
+        finally:
+            if tmp:
+                shutil.rmtree(tmp, ignore_errors=True)
+
     def _check_fix(self, job, label, dest):
         """File check kore. Thik na hole Prompt section er Fix prompt Claude ke pathay (max ANIM_MAX_FIX bar),
-        notun file nie abar check kore. Tarpor-o thik na hole AnimBad uthe (file bad)."""
+        notun file nie abar check kore. Tarpor-o thik na hole AnimBad uthe (file bad).
+        v3.5.6: technical check pass korle (Visual review ON thakle) screenshot nie reviewer chat e dekhay."""
         hub = self.hub
         if not dest:
             return dest
@@ -25017,11 +25499,24 @@ class AnimWorker:
             self.log(f"  animation check kora gelo na ({why}) — file ta rekhe dilam", "warn")
         elif ok:
             self.log("  animation check \u2713" + (f" ({why})" if why else ""), "ok")
+            rok, rwhy = self._review(job, label, dest)
+            if rok is False:
+                ok, why = False, rwhy
         for fx in range(1, ANIM_MAX_FIX + 1):
             if ok is not False:
                 break
             job["_bad_dest"] = dest
-            self.log(f"  {label} animate thik na: {why} \u2014 fix prompt pathachhi ({fx}/{ANIM_MAX_FIX})", "warn")
+            rfx = job.pop("_rfixed", None)
+            if rfx and os.path.isfile(rfx):
+                # v3.5.9: reviewer chat nijei fix kore dilo — alada Fix command pathate hobe na
+                self.log(f"  {label} reviewer er fix kora file ({fx}/{ANIM_MAX_FIX}) \u2014 alada fix prompt lagenai", "info")
+                dest = rfx
+                job["_bad_dest"] = dest
+                ok, why = self._verify(dest)
+                if ok:
+                    self.log("  reviewer er fix er por animation check \u2713" + (f" ({why})" if why else "") + " \u2014 abar review hobe na (ek-i bar review)", "ok")
+                continue
+            self.log(f"  {label} animate thik na: {self._one(why)} \u2014 fix prompt pathachhi ({fx}/{ANIM_MAX_FIX})", "warn")
             job["_cards0"] = self._card_count()
             job["_fix"] = True
             fix_msg = hub.fix_text()
@@ -25033,9 +25528,17 @@ class AnimWorker:
                 self.log("  karon dhora jayni \u2014 shudhu tomar Fix prompt pathachhi", "info")
             d2 = None
             try:
-                self._say(fix_msg)
-                self._wait(1500)
-                d2 = self._grab(job)
+                if job.get("_ckonly"):
+                    job.pop("_fix", None)
+                    job["repair"], job["why"] = dest, why
+                    try:
+                        d2 = self._repair_job(job, label)       # v3.5.8: file notun chat e upload + Fix prompt + reviewer er karon
+                    finally:
+                        job.pop("repair", None)
+                else:
+                    self._say(fix_msg)
+                    self._wait(1500)
+                    d2 = self._grab(job)
             except (AnimStop, AnimLimit, AnimLogin, AnimClosed):
                 raise
             except Exception as e:
@@ -25047,16 +25550,19 @@ class AnimWorker:
                 job["_bad_dest"] = dest
                 ok, why = self._verify(dest)
                 if ok:
-                    self.log("  fix er por animation check \u2713" + (f" ({why})" if why else ""), "ok")
+                    self.log("  fix er por animation check \u2713" + (f" ({why})" if why else "") + " \u2014 abar review hobe na (ek-i bar review)", "ok")
             else:
                 why = "fix er por notun file paoa jayni"
+        job.pop("_rfixed", None)
         if ok is False:
-            raise AnimBad(why)
+            raise AnimBad(self._one(why) if not str(why).startswith("Reviewer:") else why)
         job.pop("_bad_dest", None)
         return dest
 
     def _say(self, text):
         self._dismiss_popups()
+        if getattr(self, "_nmsg", 0) == 0 and not getattr(self, "_att_done", False):
+            self._ensure_clean_composer("prompt er age")
         comp = self._composer()
         if comp is None:
             raise RuntimeError("Prompt likhar box paoa jayni")
@@ -25094,8 +25600,9 @@ class AnimWorker:
                 pass
         return None
 
-    def _goto_new(self):
+    def _goto_new(self, _retry=True):
         self._nmsg = 0
+        self._att_done = False
         page = self.page
         if page.is_closed():
             raise AnimClosed()
@@ -25120,6 +25627,174 @@ class AnimWorker:
                 return
         raise RuntimeError("claude.ai load hoyni / prompt box paoa jayni")
 
+    _BOX_JS = """
+        const comp = document.querySelector('div[contenteditable="true"], textarea');
+        const box = comp ? (comp.closest('fieldset') || comp.closest('form') ||
+                    (comp.parentElement && comp.parentElement.parentElement && comp.parentElement.parentElement.parentElement)) : null;
+    """
+    _PROBE_JS = r"""() => {
+        const comp = document.querySelector('div[contenteditable="true"], textarea');
+        if (!comp) return false;
+        const box = comp.closest('fieldset') || comp.closest('form') ||
+                    (comp.parentElement && comp.parentElement.parentElement && comp.parentElement.parentElement.parentElement);
+        const own = (comp.innerText || comp.value || '').trim();
+        if (own.length > 0) return true;
+        if (!box) return false;
+        const rest = (box.innerText || '').replace(own, '');
+        return /PASTED|\.(html?|png|jpe?g|webp|gif|txt|pdf|json|mp3|wav)\b/i.test(rest);
+    }"""
+    # prompt box er upore (page er jekono jaygay) thaka attachment card gulo — box/fieldset er bhetor dhore na
+    _CARD_JS = r"""() => {
+        const comp = Array.from(document.querySelectorAll('div[contenteditable="true"], textarea')).find(e => {
+            const r = e.getBoundingClientRect(); return r.width > 50 && r.height > 8; });
+        if (!comp) return null;
+        for (const el of document.querySelectorAll('*')) { if (el.scrollLeft > 0 && el.scrollWidth > el.clientWidth) el.scrollLeft = 0; }
+        const cr = comp.getBoundingClientRect();
+        const set = new Set();
+        for (const el of document.body.querySelectorAll('*')) {
+            if (el === comp || comp.contains(el) || el.contains(comp)) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width < 90 || r.width > 300 || r.height < 90 || r.height > 300) continue;
+            if (r.bottom > cr.top + 10 || r.top < cr.top - 420) continue;
+            if (r.left < cr.left - 40 || r.right > cr.right + 40) continue;
+            set.add(el);
+        }
+        const cards = [];
+        for (const el of set) {
+            let nested = false;
+            for (let q = el.parentElement; q; q = q.parentElement) { if (set.has(q)) { nested = true; break; } }
+            if (!nested) cards.push(el);
+        }
+        if (!cards.length) return null;
+        cards.sort((x, y) => x.getBoundingClientRect().left - y.getBoundingClientRect().left);
+        const r = cards[0].getBoundingClientRect();
+        return {n: cards.length, x: r.left + r.width / 2, y: r.top + r.height / 2, t: r.top, rt: r.right};
+    }"""
+    # card er upor hover korle je cross (Remove) button ashe seta khuje (card er upor-dan konay)
+    _XBTN_JS = r"""(c) => {
+        const out = [];
+        for (const b of document.querySelectorAll('button, [role="button"], a')) {
+            const r = b.getBoundingClientRect();
+            if (r.width < 6 || r.height < 6 || r.width > 44 || r.height > 44) continue;
+            const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+            if (!(cx >= c.rt - 34 && cx <= c.rt + 16 && cy >= c.t - 18 && cy <= c.t + 34)) continue;
+            const lab = (b.getAttribute('aria-label') || '');
+            if (/edit|expand|send|stop|voice|model/i.test(lab)) continue;
+            out.push({x: cx, y: cy, rm: /remove|delete|close|dismiss/i.test(lab) ? 1 : 0});
+        }
+        out.sort((m, n) => n.rm - m.rm);
+        return out.length ? out[0] : null;
+    }"""
+    _XDBG_JS = r"""(c) => {
+        const out = [];
+        for (const b of document.querySelectorAll('button, [role="button"], a')) {
+            const r = b.getBoundingClientRect();
+            if (r.width < 2 || r.height < 2) continue;
+            const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+            if (Math.abs(cx - c.rt) > 90 || Math.abs(cy - c.t) > 90) continue;
+            out.push((b.tagName + '[' + (b.getAttribute('aria-label') || '') + '] ' + Math.round(r.width) + 'x' + Math.round(r.height)
+                      + ' @' + Math.round(cx - c.rt) + ',' + Math.round(cy - c.t)));
+        }
+        return out.slice(0, 8).join(' | ');
+    }"""
+
+    def _draft_info(self):
+        n, t = 0, 0
+        try:
+            c = self.page.evaluate(self._CARD_JS)
+            n = int(c["n"]) if c else 0
+        except Exception:
+            pass
+        try:
+            comp = self._composer()
+            t = len(self._ctext(comp)) if comp is not None else 0
+        except (AnimStop, AnimClosed):
+            raise
+        except Exception:
+            pass
+        return n, t
+
+    def _draft_present(self):
+        n, t = self._draft_info()
+        return n > 0 or t > 0
+
+    def _ensure_clean_composer(self, where):
+        """Notun chat e likhar/attach korar age: ager draft (text/file card) thakle muchhe feli. Log e dekhabe kothay ki paoa gelo."""
+        n, t = self._draft_info()
+        self.log(f"  draft check ({where}): card {n} ta, text {t} akkhor", "info")
+        if n or t:
+            self.log("  Claude er purano draft paoa gelo — porishkar korchi", "warn")
+            self._clear_draft()
+            n2, t2 = self._draft_info()
+            if n2 or t2:
+                self.log(f"  purano draft puro muchte parlam na (baki: card {n2}, text {t2})", "warn")
+
+    def _clear_draft(self):
+        """v3.5.10: notun chat e Claude ager draft (text + file/screenshot card) firiye ane — ei draft jomte jomte
+        '20 attachments' limit pare hoy ar prompt box atke jay. Tai: 1) box e click + Ctrl+A + Backspace  2) prottek card er upor hover -> Remove (X) e click."""
+        page = self.page
+        cleared_text, removed = False, 0
+        try:
+            comp = self._composer()
+            if comp is not None and len(self._ctext(comp)) > 0:
+                try:
+                    comp.click(timeout=4000)
+                except (AnimStop, AnimClosed):
+                    raise
+                except Exception:
+                    comp.evaluate("el => el.focus()")
+                focused = page.evaluate("() => { const a = document.activeElement; "
+                                        "return !!a && (a.isContentEditable || a.tagName === 'TEXTAREA'); }")
+                if focused:          # focus na thakle Ctrl+A pura page select kore felto
+                    page.keyboard.press("Control+A")
+                    page.keyboard.press("Backspace")
+                    self._wait(400)
+                    cleared_text = True
+        except (AnimStop, AnimClosed):
+            raise
+        except Exception:
+            pass
+        stuck, last_n = 0, None
+        try:
+            for _ in range(30):
+                card = page.evaluate(self._CARD_JS)
+                if not card:
+                    break
+                if last_n is not None and card["n"] >= last_n:
+                    stuck += 1                      # ager click e card kome ni
+                    if stuck >= 3:
+                        self.log("  card remove hocche na (click holo kintu card theke jachhe)", "warn")
+                        break
+                else:
+                    stuck = 0
+                last_n = card["n"]
+                page.mouse.move(card["x"] - 20, card["y"] + 20)
+                page.mouse.move(card["x"], card["y"], steps=6)
+                self._wait(400)
+                btn = page.evaluate(self._XBTN_JS, card)
+                if not btn:
+                    page.mouse.move(card["x"] + 6, card["y"] - 6, steps=4)
+                    self._wait(400)
+                    btn = page.evaluate(self._XBTN_JS, card)
+                if not btn:
+                    try:
+                        dbg = page.evaluate(self._XDBG_JS, card)
+                    except Exception:
+                        dbg = "?"
+                    self.log(f"  card ({card['n']} ta) paoa gelo kintu Remove (X) button paoa jayni — kache ja ache: {dbg or 'kichu na'}", "warn")
+                    break
+                page.mouse.move(btn["x"], btn["y"], steps=4)
+                self._wait(150)
+                page.mouse.click(btn["x"], btn["y"])
+                self._wait(500)
+                removed += 1
+        except (AnimStop, AnimClosed):
+            raise
+        except Exception as e:
+            self.log(f"  draft muchte error: {e}", "warn")
+        if removed or cleared_text:
+            self.log(f"  purano draft porishkar kora holo ({removed} ta attachment" + (" + text" if cleared_text else "") + ")", "ok")
+
     def _ctext(self, comp):
         try:
             t = (comp.inner_text() or "").strip()
@@ -25137,11 +25812,14 @@ class AnimWorker:
         self._dismiss_popups()
         for _a in range(4):
             try:
-                comp.click(timeout=5000)
+                comp.click(timeout=5000, force=(_a >= 2))
                 break
             except (AnimStop, AnimClosed):
                 raise
             except Exception:
+                if self._limit_strict():        # v3.5.10: click atkale age dekho account limit kina
+                    self.log("Prompt box atkar karon: account er limit shesh", "warn")
+                    raise AnimLimit("pre")
                 self.log("Prompt box e click hocche na (popup atkache?) — popup bondho kore abar chesta", "warn")
                 self._dismiss_popups()
                 try:
@@ -25218,11 +25896,23 @@ class AnimWorker:
                 pass
         return 0
 
-    def _limit_strict(self):
+    def _any_text_visible(self, rx):
+        """v3.5.10: .first hidden element hole real banner miss hoto — tai shob match check kora hocche."""
         try:
-            return self.page.get_by_text(ANIM_LIMIT_STRICT_RE).first.is_visible()
+            loc = self.page.get_by_text(rx)
+            n = min(loc.count(), 12)
+            for i in range(n):
+                try:
+                    if loc.nth(i).is_visible():
+                        return True
+                except Exception:
+                    pass
         except Exception:
-            return False
+            pass
+        return False
+
+    def _limit_strict(self):
+        return self._any_text_visible(ANIM_LIMIT_STRICT_RE)
 
     def _resp_el(self):
         page = self.page
@@ -25249,10 +25939,7 @@ class AnimWorker:
             return False
 
     def _limit(self):
-        try:
-            return self.page.get_by_text(ANIM_LIMIT_RE).first.is_visible()
-        except Exception:
-            return False
+        return self._any_text_visible(ANIM_LIMIT_RE)
 
     def _wait_start(self, prev=0):
         """Notun response shuru hoyeche kina (ager message er response ke gona hoy na)."""
@@ -25475,7 +26162,7 @@ class AnimWorker:
                                 "if(!r||x.length>r.length)r=x;}catch(e){}}return r;}")
             except Exception:
                 t = None
-            if t and len(t) > 20 and (best is None or len(t) > len(best)):
+            if t and len(t) > 20 and anim_full_html(t)[0] and (best is None or len(t) > len(best)):   # v3.5.7: chhoto script blob na
                 best = t
         return best
 
@@ -25796,7 +26483,30 @@ class AnimWorker:
         except Exception as e:
             self.log(f"Download hoyni ({e}) — conversation data theke chesta kora hocche", "warn")
         if dest:
-            return dest
+            okd, whyd = anim_file_full_html(dest)
+            if okd:
+                return dest
+            self.log(f"  download howa file puro HTML na ({whyd}) \u2014 onno upay e asol file anchi", "warn")
+            try:
+                os.remove(dest)
+            except Exception:
+                pass
+            dest = None
+            try:                               # onno button theke ekbar chesta (file card Download)
+                if self._file_dl_btn() is not None:
+                    d2 = self._click_file_dl(job)
+                    if d2 and anim_file_full_html(d2)[0]:
+                        self.log("  file card Download theke puro file pawa gelo", "ok")
+                        return d2
+                    if d2:
+                        try:
+                            os.remove(d2)
+                        except Exception:
+                            pass
+            except (AnimStop, AnimClosed):
+                raise
+            except Exception as e:
+                self.log(f"  file card Download-o hoyni ({str(e).splitlines()[0][:80]})", "warn")
         try:                                   # fallback: shesh assistant message er HTML (conversation data)
             h = self._api_html()
         except (AnimStop, AnimClosed):
@@ -25805,14 +26515,18 @@ class AnimWorker:
             h = None
             self.log(f"  conversation data theke neya gelo na ({str(e).splitlines()[0][:80]})", "warn")
         if h:
-            dest = os.path.join(job["out"], f"{job['num']}.html")
-            atomic_write(dest, h)
-            self.log("HTML conversation data theke neya hoyeche", "ok")
-            return dest
+            okh, whyh = anim_full_html(h)
+            if okh:
+                dest = os.path.join(job["out"], f"{job['num']}.html")
+                atomic_write(dest, h)
+                self.log("HTML conversation data theke neya hoyeche", "ok")
+                return dest
+            self.log(f"  conversation data r HTML-o puro na ({whyh})", "warn")
         html, best = None, 0                   # fallback: reply te code block thakle seta
         for c in self._codes():
             low = c.lower()
-            if any(k in low for k in ("<html", "<!doctype", "<svg", "<canvas", "<script")) and len(c) > best:
+            if any(k in low for k in ("<html", "<!doctype", "<svg", "<canvas", "<script")) and len(c) > best \
+                    and anim_full_html(c)[0]:
                 html, best = c, len(c)
         if html:
             dest = os.path.join(job["out"], f"{job['num']}.html")
@@ -27150,6 +27864,7 @@ class Tab3Anim(tk.Frame):
             self._save_prompts()
             atomic_write(ANIM_PROMPT, self.prompt_txt.get("1.0", "end-1c"))
             atomic_write(ANIM_FIX_PROMPT, self.fix_txt.get("1.0", "end-1c"))
+            atomic_write(ANIM_TEST_PROMPT, self.test_txt.get("1.0", "end-1c"))
         except Exception:
             pass
         try:
@@ -28411,6 +29126,25 @@ class Tab3Anim(tk.Frame):
             n = 3
         return max(1, min(5, n))
 
+    def _load_review(self):
+        try:
+            return bool(json.loads(self._rd(ANIM_SETTINGS) or "{}").get("review", False))
+        except Exception:
+            return False
+
+    def _load_review_secs(self):
+        try:
+            n = int(json.loads(self._rd(ANIM_SETTINGS) or "{}").get("review_secs", ANIM_SHOT_SECS))
+        except Exception:
+            n = ANIM_SHOT_SECS
+        return max(2, min(60, n))
+
+    def _review_secs(self):
+        try:
+            return max(2, min(60, int(str(self.review_secs_var.get()).strip())))
+        except Exception:
+            return ANIM_SHOT_SECS
+
     def _check_threads(self):
         try:
             return max(1, min(5, int(self.chk_thr_var.get())))
@@ -28435,6 +29169,8 @@ class Tab3Anim(tk.Frame):
         try:
             atomic_write(ANIM_SETTINGS, json.dumps({"threads": int(self.thr_var.get()),
                                                     "check_threads": self._check_threads(),
+                                                    "review": bool(self.review_var.get()),
+                                                    "review_secs": self._review_secs(),
                                                     "after": self._start_after_act()}))
         except Exception:
             pass
@@ -28470,6 +29206,60 @@ class Tab3Anim(tk.Frame):
         mklabel(row, "\u2190 sob kaj shesh hole", 9, MUTED, bg=PANEL).pack(side="left", padx=6)
         self.run_lbl = mklabel(row, "Ready", 10, MUTED, bg=PANEL)
         self.run_lbl.pack(side="right", padx=6)
+        # v3.5.6: Visual review (screenshot -> notun Claude chat e reviewer)
+        row2 = tk.Frame(ctl, bg=PANEL)
+        row2.pack(fill="x", padx=14, pady=(0, 6))
+        self.review_var = tk.BooleanVar(value=self._load_review())
+        self.review_var.trace_add("write", self._save_threads)
+        # boro + colorful checkbox (custom image indicator, tai size sotti-i boro hoy)
+        _SZ = 22
+        def _mk_box(on):
+            img = tk.PhotoImage(width=_SZ, height=_SZ)
+            edge, fill = ("#3ddc97", "#12b886") if on else ("#ffb347", "#20222b")
+            r = 5
+            def _inside(x, y, m):
+                lo, hi = m, _SZ - 1 - m
+                if x < lo or x > hi or y < lo or y > hi:
+                    return False
+                cx = min(max(x, lo + r), hi - r); cy = min(max(y, lo + r), hi - r)
+                return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
+            for y in range(_SZ):
+                for x in range(_SZ):
+                    if _inside(x, y, 1):
+                        img.put(fill if (_inside(x, y, 3) and on) else (edge if not _inside(x, y, 3) else fill), (x, y))
+                    else:
+                        img.put(PANEL, (x, y))
+            if on:
+                pts = [(5, 11), (6, 12), (7, 13), (8, 14), (9, 15), (10, 14), (11, 13), (12, 12),
+                       (13, 11), (14, 10), (15, 9), (16, 8)]
+                for (x, y) in pts:
+                    for dx in (0, 1):
+                        for dy in (0, 1):
+                            img.put("#ffffff", (x + dx, y + dy))
+            return img
+        self._rv_off, self._rv_on = _mk_box(False), _mk_box(True)
+        self.review_cb = tk.Checkbutton(
+            row2, text="\U0001f441 Visual review",
+            variable=self.review_var, image=self._rv_off, selectimage=self._rv_on, compound="left",
+            indicatoron=False, bd=0, highlightthickness=0, relief="flat", padx=2, pady=2, anchor="w", wraplength=0,
+            bg=PANEL, selectcolor=PANEL, activebackground=PANEL, cursor="hand2",
+            font=(FONT, 10, "bold"), fg="#ffb347", activeforeground="#ffd27f")
+        def _rv_color(*_):
+            on = self.review_var.get()
+            self.review_cb.config(fg="#3ddc97" if on else "#ffb347",
+                                  activeforeground="#7ff0c0" if on else "#ffd27f")
+        self.review_var.trace_add("write", _rv_color)
+        _rv_color()
+        self.review_cb.pack(side="left")
+        mklabel(row2, "Screenshot", 10, MUTED, bg=PANEL).pack(side="left", padx=(18, 6))
+        self.review_secs_var = tk.StringVar(value=str(self._load_review_secs()))
+        self.review_secs_cb = ttk.Combobox(row2, textvariable=self.review_secs_var,
+                                           values=[str(i) for i in ANIM_SHOT_CHOICES], width=4)
+        self.review_secs_cb.pack(side="left")
+        self.review_secs_cb.bind("<<ComboboxSelected>>", self._save_threads)
+        self.review_secs_cb.bind("<FocusOut>", self._save_threads)
+        self.review_secs_cb.bind("<Return>", self._save_threads)
+        mklabel(row2, f"second er majhe {ANIM_SHOT_COUNT} ta", 9, MUTED, bg=PANEL).pack(side="left", padx=6)
         self.info_lbl = mklabel(ctl, "", 9, MUTED, bg=PANEL, anchor="w", justify="left", wraplength=760)
         self.info_lbl.pack(fill="x", padx=14, pady=(0, 6))
         self.pbar = SmoothBar(ctl, maximum=100,
@@ -28596,10 +29386,13 @@ class Tab3Anim(tk.Frame):
 
     def _finish(self, hub):
         left = sum(len(t["items"]) for t in hub.jobs)
+        limit_stop = bool(getattr(hub, "all_limited", False)) and not hub.stop.is_set()   # v3.5.11: shob Chrome limit
         stopped = hub.stop.is_set() or hub.draining.is_set()
-        self._log(f"{'Stop hoyeche' if stopped else 'Shesh'} \u2014 done {hub.done}, failed {hub.failed}, baki {left}",
+        self._log(f"{'Limit e thamlo' if limit_stop else ('Stop hoyeche' if stopped else 'Shesh')} \u2014 "
+                  f"done {hub.done}, failed {hub.failed}, baki {left}",
                   "warn" if (stopped or left or hub.failed) else "ok")
-        self.run_lbl.configure(text=("Stopped" if stopped else "Finished") + f"  \u00b7  Done {hub.done}/{hub.total}",
+        self.run_lbl.configure(text=("Stopped (limit)" if limit_stop else ("Stopped" if stopped else "Finished"))
+                                    + f"  \u00b7  Done {hub.done}/{hub.total}",
                                fg=WARN if (stopped or left) else OK)
         self._hub = None
         self._set_running(False)
@@ -28613,6 +29406,17 @@ class Tab3Anim(tk.Frame):
         except Exception:
             pass
         rendering = False
+        if limit_stop:
+            # v3.5.11: shob Chrome er limit — ja HTML hoyeche segulo (Render ON thakle) render kore, tarpor shutdown/sleep
+            if self.auto_render.get() == "1":
+                try:
+                    rendering = self._auto_render(getattr(hub, "box_ids", set()), power_after=True)
+                except Exception as e:
+                    self._log(f"Render shuru korte parini: {e}", "err")
+                    rendering = False
+            if not rendering:
+                self.after(300, lambda: self._start_after_finish("Shob Chrome er limit shesh"))
+            return
         if not stopped and self.auto_render.get() == "1":
             # kichu prompt fail / limit holeo jegulo hoyeche segulo render hobe (bad file _render_start baad dey)
             try:
@@ -28623,7 +29427,7 @@ class Tab3Anim(tk.Frame):
         if not rendering and not stopped and not left:
             self.after(300, self._start_after_finish)
 
-    def _start_after_finish(self):
+    def _start_after_finish(self, why="Sob kaj shesh"):
         act = self._start_after_act()
         if act not in ("shutdown", "sleep"):
             return
@@ -28631,7 +29435,7 @@ class Tab3Anim(tk.Frame):
             return
         name = VOICE_AFTER_LABELS[act]
         state = {"left": 60, "job": None, "dead": False}
-        self._log(f"Sob kaj shesh \u2014 60s por {name} hobe (Cancel korte window e chapun)", "warn")
+        self._log(f"{why} \u2014 60s por {name} hobe (Cancel korte window e chapun)", "warn")
         win = tk.Toplevel(self)
         win.title(name)
         win.configure(bg=PANEL)
@@ -28709,6 +29513,11 @@ class Tab3Anim(tk.Frame):
             items = []
             for num, t in anim_parse_prompts(b["txt"].get("1.0", "end-1c")):
                 total += 1
+                pend = anim_pending_find(outd, num)
+                if pend:                           # v3.5.8: file ache kintu check baki — notun kore generate na, shudhu check
+                    items.append({"box": b["name"].get().strip() or anim_safe(b["name"].get()), "num": num, "text": t,
+                                  "out": outd, "attempts": 0, "bid": b["id"], "pending": pend})
+                    continue
                 if num in have:
                     skipped += 1
                     continue
@@ -28779,7 +29588,10 @@ class Tab3Anim(tk.Frame):
         hub.statq = self._statq
         hub.profs = list(profs)
         hub.fix_prompt = self.fix_text()
+        hub.test_prompt = self.test_txt.get("1.0", "end-1c")
         hub.chk_sem = threading.Semaphore(self._check_threads())
+        hub.review_on = bool(self.review_var.get())
+        hub.review_secs = self._review_secs()
         for b in self.boxes:
             b["live"] = {}
         for t in tasks:
@@ -28793,7 +29605,8 @@ class Tab3Anim(tk.Frame):
         self._log((f"{_lbl} [{only['name'].get()}]: " if regen else "Start: ") +
                   f"{hub.total} ta prompt, {len(tasks)} ta box" +
                   (f" ({skipped} ta age-i done, skip)" if skipped else "") +
-                  (f" ({nimp} ta \U0001f6ab limit-impossible skip)" if nimp else "") + f", threads {n}", "ok")
+                  (f" ({nimp} ta \U0001f6ab limit-impossible skip)" if nimp else "") + f", threads {n}" +
+                  (f", visual review ON ({hub.review_secs}s)" if hub.review_on else ""), "ok")
         threading.Thread(target=self._launch_all, args=(hub, profs, n), daemon=True).start()
 
     def _fix_plan(self, box, mode="fails"):
@@ -29138,6 +29951,27 @@ class Tab3Anim(tk.Frame):
         self.fix_txt.edit_reset()
         self.fix_txt.edit_modified(False)
         self.fix_txt.bind("<<Modified>>", self._fix_mod)
+        # Test prompt box (Fix prompt er upore)
+        tw = tk.Frame(f, bg=PANEL)
+        tw.pack(side="bottom", fill="x", padx=22)
+        th = tk.Frame(f, bg=BG)
+        th.pack(side="bottom", fill="x", padx=22, pady=(6, 6))
+        mklabel(th, "\U0001f9ea Test prompt \u2014 prottek animation prompt er sathe jabe (khali rakhle bondho)",
+                10, FG, True, bg=BG).pack(side="left")
+        mkbtn(th, "Reset", self._reset_test, "ghost", pady=2, padx=10).pack(side="right")
+        self.test_txt = mktext(tw, height=6)
+        self.test_txt.pack(fill="x")
+        _tcur = self._rd(ANIM_TEST_PROMPT) if os.path.isfile(ANIM_TEST_PROMPT) else ANIM_TEST_DEFAULT
+        if _tcur.strip() in (ANIM_TEST_DEFAULT_OLD.strip(), ANIM_TEST_DEFAULT_V357.strip()):      # v3.5.7: ager default hole notun default (character group rule soho)
+            _tcur = ANIM_TEST_DEFAULT
+            try:
+                atomic_write(ANIM_TEST_PROMPT, _tcur)
+            except Exception:
+                pass
+        self.test_txt.insert("1.0", _tcur)
+        self.test_txt.edit_reset()
+        self.test_txt.edit_modified(False)
+        self.test_txt.bind("<<Modified>>", self._test_mod)
         wrap = tk.Frame(f, bg=PANEL)
         wrap.pack(fill="both", expand=True, padx=22, pady=(0, 10))
         self.prompt_txt = mktext(wrap)
@@ -29162,6 +29996,16 @@ class Tab3Anim(tk.Frame):
             return
         self.fix_txt.edit_modified(False)
         self._sched("fixprompt", lambda: atomic_write(ANIM_FIX_PROMPT, self.fix_txt.get("1.0", "end-1c")))
+
+    def _test_mod(self, e=None):
+        if not self.test_txt.edit_modified():
+            return
+        self.test_txt.edit_modified(False)
+        self._sched("testprompt", lambda: atomic_write(ANIM_TEST_PROMPT, self.test_txt.get("1.0", "end-1c")))
+
+    def _reset_test(self):
+        self.test_txt.delete("1.0", "end")
+        self.test_txt.insert("1.0", ANIM_TEST_DEFAULT)
 
     def _reset_fix(self):
         self.fix_txt.delete("1.0", "end")
@@ -35396,7 +36240,7 @@ class RemoteUIMirror:
                 return out
             keys = ["split_mode", "thread_mode", "threads", "vpn_provider", "vpn_locations", "urban_locations",
                     "max_vpn_tries", "vpn_disconnect_after", "vpn_load_wait_sec", "max_account_tries",
-                    "split_credit_limit", "gen_timeout_min", "export_timeout_min", "convert_timeout_min",
+                    "split_credit_limit", "credit_split_depth", "gen_timeout_min", "export_timeout_min", "convert_timeout_min",
                     "zamzar_check_sec", "gemini_enabled", "gemini_timeout_min", "gemini_tries", "after_action",
                     "after_delay_min"]                              # ext_id / accounts / email kokhono na
             vrows = self._t3_cached("t1vlist", lambda: self._t1_voice_list(a), 2.0)
@@ -40818,6 +41662,8 @@ class App(_Base):
         field(b, 2, "Max mail tries", "max_account_tries", 8)
         field(b, 3, "Credit limit", "split_credit_limit", 8,
               "Split & Generate e credit eta-r beshi dekhale script line hishebe adha hobe (0 = off)")
+        field(b, 4, "Limit split depth", "credit_split_depth", 8,
+              "Generate check er somoy limit popup ashle SHUDHU oi part ta 2 vag hobe • ekta part sorboccho koybar vag hote pare (2 = 1 part -> 2 -> 4) • 0 = vag hobe na")
         b = mkcard(sc, "Timeouts", "minutes")
         field(b, 0, "Generate", "gen_timeout_min", 8)
         field(b, 1, "Export", "export_timeout_min", 8)
@@ -41521,7 +42367,7 @@ class App(_Base):
                     val = VOICE_DEFAULTS[k]
             elif k in ("max_account_tries", "max_vpn_tries", "vpn_load_wait_sec", "gen_timeout_min",
                      "export_timeout_min", "convert_timeout_min", "threads",
-                     "gemini_tries", "split_credit_limit"):
+                     "gemini_tries", "split_credit_limit", "credit_split_depth"):
                 try:
                     val = int(val)
                 except ValueError:
@@ -42436,6 +43282,7 @@ VOICE_DEFAULTS = {
     "voice_name": "Albert (M)",
     "split_mode": "Split by Paragraphs",
     "split_credit_limit": 600,
+    "credit_split_depth": 2,
     "thread_mode": "single",
     "threads": 1,
     "gen_timeout_min": 20,
@@ -44571,14 +45418,18 @@ class VoiceRunner:
         parts_dir = os.path.join(os.path.dirname(mp3), ".parts_" + base)
         plan_p = os.path.join(parts_dir, "plan.json")
         sig = hashlib.sha1((text + "\n#voice:" + str(voice or "")).encode("utf-8")).hexdigest()
-        pending, files, n, splits = [text], [], 0, 0
-        max_splits = int(self.cfg.get("credit_split_max", 2))     # credit shesh hole sorboccho koybar vag hobe
+        pending, files, n = [text], [], 0
+        depths = [0]                                    # pending er prottek part er vag-er gobhirota (0 = original part)
+        try:
+            max_depth = max(0, int(self.cfg.get("credit_split_depth", 2)))   # ekta PART sorboccho koybar vag hobe
+        except Exception:
+            max_depth = 2
 
         def _save_plan():
             """Prottek part shesh hole: kon kon part ready + baki ongsho gulo file e rakhe (resume er jonno)."""
             try:
                 atomic_write(plan_p, json.dumps({"sig": sig, "files": [os.path.basename(f) for f in files],
-                                                 "pending": pending, "splits": splits}))
+                                                 "pending": pending, "depths": depths}))
             except Exception:
                 pass
 
@@ -44597,9 +45448,10 @@ class VoiceRunner:
                     and (fl or pl["pending"]):
                 files, pending, n = fl, [str(x) for x in pl["pending"]], len(fl)
                 try:
-                    splits = int(pl.get("splits", 0))
+                    depths = [max(0, int(x)) for x in (pl.get("depths") or [])]
                 except Exception:
-                    splits = 0
+                    depths = []
+                depths = (depths + [0] * len(pending))[:len(pending)]
                 resumed = bool(fl)
         if resumed:
             self._parts_other = 0
@@ -44611,25 +45463,26 @@ class VoiceRunner:
         else:
             rm_tree(parts_dir)
             os.makedirs(parts_dir, exist_ok=True)
-            pending, files, n, splits = [text], [], 0, 0
+            pending, files, n, depths = [text], [], 0, [0]
             _save_plan()
         while pending:
             chunk = pending.pop(0)
+            depth = depths.pop(0) if depths else 0
             n += 1
             part = os.path.join(parts_dir, f"part{n}.mp3")
             self._parts_other = len(files) + len(pending)
             self.log(f"  [parts] total {self._parts_other + 1}")
             self.log(f"  [parts] {n} start")
             try:
-                left = self._speechify_chunk(chunk, part, voice, can_split=splits < max_splits)
+                left = self._speechify_chunk(chunk, part, voice, can_split=depth < max_depth)
             except VoiceCreditOut:
                 halves = split_script_half(chunk)
-                if not halves or splits >= max_splits:
+                if not halves or depth >= max_depth:
                     raise
-                splits += 1
                 n -= 1                                          # ei part ta abar 2 vag hoye notun kore gona hobe
-                self.log(f"  credit-shesh vag {splits}/{max_splits}")
+                self.log(f"  credit-shesh: shudhu ei part ta 2 vag holo (vag {depth + 1}/{max_depth}) — baki part gulo pura-i thakbe")
                 pending = [halves[0], halves[1]] + pending      # 1st half age, 2nd half porer account e (order thik thake)
+                depths = [depth + 1, depth + 1] + depths        # onno part er depth chhuy na — 4 no part pura-i generate hobe
                 self.log(f"  [parts] total {len(files) + len(pending)}")
                 _save_plan()
                 continue
@@ -44638,6 +45491,7 @@ class VoiceRunner:
             if left:
                 self.log(f"  part {n} download hoyeche — baki {len(left)} ongsho notun account e hobe")
                 pending = left + pending                # ei part er por-i porer ongsho, order thik thakbe
+                depths = [0] * len(left) + depths
             _save_plan()
         if len(files) == 1:
             os.replace(files[0], mp3)
