@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.5.6"
+APP_VERSION = "3.5.7"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -23367,6 +23367,7 @@ def anim_done_nums(outd):
 ANIM_RENDER_DIR = os.path.join(ANIM_BASE, "renderer")      # convert.js + node_modules ekhane thake
 ANIM_NODE_DIR = os.path.join(ANIM_RENDER_DIR, "nodejs")    # system e Node na thakle auto download kora portable Node
 ANIM_RENDERED_SUFFIX = " rendered"                         # video folder = "<box folder> rendered"
+ANIM_CUSTOM_JS = os.path.join(ANIM_BASE, "custom_convert.js")      # user er upload kora convert.js (thakle seta-i render e use hoy)
 ANIM_CONVERT_JS = r'''// HTML animation -> MP4 converter (Puppeteer + ffmpeg)  [FAST VERSION: parallel + GPU]
 // ---------------- Settings ----------------
 const FPS = 30;            // frames per second (24 / 30 / 60)
@@ -23985,7 +23986,15 @@ class AnimRenderer:
         self._ensure_ffmpeg()
         node, npm = self._ensure_nodejs()
         os.makedirs(ANIM_RENDER_DIR, exist_ok=True)
-        atomic_write(os.path.join(ANIM_RENDER_DIR, "convert.js"), ANIM_CONVERT_JS)
+        _js = ANIM_CONVERT_JS
+        try:                                                   # Replace JS: user er file thakle seta, nahole app er default
+            if os.path.isfile(ANIM_CUSTOM_JS):
+                _c = read_text(ANIM_CUSTOM_JS)
+                if _c and _c.strip():
+                    _js = _c
+        except Exception:
+            _js = ANIM_CONVERT_JS
+        atomic_write(os.path.join(ANIM_RENDER_DIR, "convert.js"), _js)
         mark = os.path.join(ANIM_RENDER_DIR, ".installed")      # adhura install dhorar jonno
         if not os.path.isfile(mark):
             if not npm:
@@ -28907,7 +28916,29 @@ class Tab3Anim(tk.Frame):
             row=1, column=0, sticky="w")
         mkbtn(b0, "Open", lambda: (os.makedirs(self._chrome_base(), exist_ok=True), open_path(self._chrome_base())),
               "ghost", pady=4, padx=14).grid(row=1, column=1, sticky="w", padx=8)
-        fnote(b0, 2, "Folder bodlale shudhu notun profile gulo ei jayga e hobe. Ager profile gulo ager jayga tei thakbe.")
+        # ── v3.5.7: Link set + Range open ──
+        _cc = self._chrome_cfg()
+        self.link_var = tk.StringVar(value=_cc.get("url") or "")
+        self.rng_from = tk.StringVar(value=str(_cc.get("range_from", 1)))
+        self.rng_to = tk.StringVar(value=str(_cc.get("range_to", 6)))
+        bl = mkcard(sf.inner, "Open link + range", "link set koro, range dio, Open chapo — oi profile gulo khulbe")
+        lrow = tk.Frame(bl, bg=PANEL)
+        fspan(bl, 0, lrow, sticky="we")
+        mklabel(lrow, "Link", 10, MUTED, bg=PANEL).pack(side="left", padx=(0, 8))
+        self.link_entry = mkentry(lrow, self.link_var, width=46)
+        self.link_entry.pack(side="left", ipady=3)
+        self.link_entry.bind("<Return>", lambda _e: self._set_link())
+        mkbtn(lrow, "Set link", self._set_link, "ghost", pady=4, padx=14).pack(side="left", padx=8)
+        self.link_state = mklabel(bl, "", 9, OK, True, bg=PANEL)
+        self.link_state.grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        rrow = tk.Frame(bl, bg=PANEL)
+        fspan(bl, 2, rrow, sticky="we", pady=(4, 0))
+        mklabel(rrow, "Range", 10, MUTED, bg=PANEL).pack(side="left", padx=(0, 8))
+        mkentry(rrow, self.rng_from, width=5).pack(side="left", ipady=3)
+        mklabel(rrow, "  to  ", 10, MUTED, bg=PANEL).pack(side="left")
+        mkentry(rrow, self.rng_to, width=5).pack(side="left", ipady=3)
+        mkbtn(rrow, "\U0001f310  Open", self._open_range, "primary", pady=5, padx=18).pack(side="left", padx=12)
+        self._link_sync()
         b = mkcard(sf.inner, "Chrome Profiles", "clone na — prottek-ta nijosso real Chrome profile")
         fspan(b, 0, mkbtn(b, "\uff0b  Add new chrome", self._add_chrome, "primary", pady=6, padx=16))
         fnote(b, 1, "Click korle notun Chrome profile toiri hoye claude.ai khulbe. Prottek profile e Claude account login "
@@ -28931,6 +28962,82 @@ class Tab3Anim(tk.Frame):
     def _base_sync(self):
         self.base_lbl.configure(text=self._chrome_base())
 
+    # ── v3.5.7: chrome settings (base folder + link + range) ──
+    def _chrome_cfg(self):
+        try:
+            d = json.loads(self._rd(ANIM_CHROME_CFG) or "{}")
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+
+    def _chrome_cfg_set(self, **kw):
+        d = self._chrome_cfg()
+        d.update(kw)
+        atomic_write(ANIM_CHROME_CFG, json.dumps(d, ensure_ascii=False, indent=1))
+
+    def _chrome_url(self):
+        u = (self._chrome_cfg().get("url") or "").strip()
+        return u or ANIM_URL
+
+    def _link_sync(self):
+        u = (self._chrome_cfg().get("url") or "").strip()
+        self.link_state.configure(text=("\u2714 Set kora link: " + u) if u else
+                                  "Link set nei \u2014 default: " + ANIM_URL)
+
+    def _set_link(self):
+        u = self.link_var.get().strip()
+        if u and "://" not in u:
+            u = "https://" + u
+        self.link_var.set(u)
+        self._chrome_cfg_set(url=u)
+        self._link_sync()
+        self.app.note("Link set holo: " + (u or ANIM_URL), OK)
+
+    def _open_range(self):
+        try:
+            a, z = int(self.rng_from.get().strip()), int(self.rng_to.get().strip())
+        except ValueError:
+            messagebox.showerror("Range", "Range e shudhu number dao (jemon 1 to 6).", parent=self.app)
+            return
+        if a > z:
+            a, z = z, a
+        self.rng_from.set(str(a))
+        self.rng_to.set(str(z))
+        self._chrome_cfg_set(range_from=a, range_to=z)
+        self._set_link()                                    # Entry te lekha link ta-o save hoye jak
+        hit, have = [], set()
+        for pr in self.chrome_profiles:
+            m = re.search(r"(\d+)\s*$", pr["name"])
+            if m:
+                n = int(m.group(1))
+                have.add(n)
+                if a <= n <= z:
+                    hit.append((n, pr))
+        hit.sort(key=lambda t: t[0])
+        if not hit:
+            messagebox.showinfo("Range", f"Profile {a} theke {z} er moddhe kono profile nei.", parent=self.app)
+            return
+        miss = [n for n in range(a, z + 1) if n not in have]
+        if not _voice_chrome_exe():
+            messagebox.showerror("Chrome", "Google Chrome paoa jayni. Age Chrome install koro.", parent=self.app)
+            return
+        url = self._chrome_url()
+        errs = []
+        for i, (n, pr) in enumerate(hit):                   # ek ek kore ektu gap diye — PC atke na jay
+            def go(pr=pr):
+                try:
+                    self._launch_chrome(pr, url)
+                except Exception as e:
+                    errs.append(f"{pr['name']}: {e}")
+            self.after(i * 400, go)
+        msg = f"{len(hit)} ta profile khulchhe (Profile {hit[0][0]} \u2192 {hit[-1][0]})"
+        if miss:
+            msg += " \u00b7 nei: " + ", ".join(str(x) for x in miss[:15]) + ("\u2026" if len(miss) > 15 else "")
+        self.app.note(msg, OK)
+        self.after(len(hit) * 400 + 500,
+                   lambda: errs and messagebox.showerror("Chrome", "Kichu profile khola jayni:\n" + "\n".join(errs[:8]),
+                                                         parent=self.app))
+
     def _pick_chrome_base(self):
         d = filedialog.askdirectory(parent=self.app, title="Chrome profile folder select koro (jemon D:/)",
                                     initialdir=os.path.dirname(self._chrome_base()) or None)
@@ -28946,7 +29053,7 @@ class Tab3Anim(tk.Frame):
         except Exception as e:
             messagebox.showerror("Folder", f"Ei folder e likhte parchhi na:\n{e}", parent=self.app)
             return
-        atomic_write(ANIM_CHROME_CFG, json.dumps({"base": base}, ensure_ascii=False, indent=1))
+        self._chrome_cfg_set(base=base)
         self._base_sync()
         self.app.note(f"Notun profile ekhon theke: {base}", OK)
 
@@ -29087,16 +29194,22 @@ class Tab3Anim(tk.Frame):
         self._render_profiles()
         self.app.note(f"{pr['name']} delete hoyeche", OK)
 
+    def _launch_chrome(self, pr, url):
+        exe = _voice_chrome_exe()
+        if not exe:
+            raise RuntimeError("Google Chrome paoa jayni")
+        os.makedirs(pr["dir"], exist_ok=True)
+        _force_nvidia_for_chrome()
+        subprocess.Popen([exe, f"--user-data-dir={pr['dir']}", "--no-first-run", *ANIM_GPU_ARGS,
+                          "--no-default-browser-check", url])
+
     def _open_chrome(self, pr):
         exe = _voice_chrome_exe()
         if not exe:
             messagebox.showerror("Chrome", "Google Chrome paoa jayni. Age Chrome install koro.", parent=self.app)
             return False
         try:
-            os.makedirs(pr["dir"], exist_ok=True)
-            _force_nvidia_for_chrome()
-            subprocess.Popen([exe, f"--user-data-dir={pr['dir']}", "--no-first-run", *ANIM_GPU_ARGS,
-                              "--no-default-browser-check", ANIM_URL])
+            self._launch_chrome(pr, self._chrome_url())
         except Exception as e:
             messagebox.showerror("Chrome", f"Chrome khola jayni:\n{e}", parent=self.app)
             return False
@@ -29260,6 +29373,14 @@ class Tab3Anim(tk.Frame):
         self.review_secs_cb.bind("<FocusOut>", self._save_threads)
         self.review_secs_cb.bind("<Return>", self._save_threads)
         mklabel(row2, f"second er majhe {ANIM_SHOT_COUNT} ta", 9, MUTED, bg=PANEL).pack(side="left", padx=6)
+        # Replace JS: nijer convert.js upload korle render oi diye hobe, na hole app er default
+        row3 = tk.Frame(ctl, bg=PANEL)
+        row3.pack(fill="x", padx=14, pady=(0, 6))
+        mkbtn(row3, "\U0001f4dc Replace JS", self._replace_js, "ghost", pady=4, padx=14).pack(side="left")
+        mkbtn(row3, "\u21ba Restore default", self._restore_js, "ghost", pady=4, padx=14).pack(side="left", padx=8)
+        self.js_lbl = mklabel(row3, "", 9, MUTED, bg=PANEL)
+        self.js_lbl.pack(side="left", padx=8)
+        self._js_sync()
         self.info_lbl = mklabel(ctl, "", 9, MUTED, bg=PANEL, anchor="w", justify="left", wraplength=760)
         self.info_lbl.pack(fill="x", padx=14, pady=(0, 6))
         self.pbar = SmoothBar(ctl, maximum=100,
@@ -29286,6 +29407,65 @@ class Tab3Anim(tk.Frame):
         for tg, col in (("info", LOG_FG), ("ok", OK), ("warn", WARN), ("err", BAD), ("dim", MUTED)):
             self.log_txt.tag_configure(tg, foreground=col)
         self._refresh_info()
+
+    def _js_sync(self):
+        try:
+            if os.path.isfile(ANIM_CUSTOM_JS):
+                nm = ""
+                try:
+                    nm = self._rd(ANIM_CUSTOM_JS + ".name").strip()
+                except Exception:
+                    pass
+                self.js_lbl.configure(text="\u2714 Custom JS cholbe" + (f": {nm}" if nm else ""), fg=OK)
+            else:
+                self.js_lbl.configure(text="Default (app er render code) cholbe", fg=MUTED)
+        except Exception:
+            pass
+
+    def _replace_js(self):
+        fp = filedialog.askopenfilename(parent=self.app, title="Render er JS file select koro (jemon convert.js)",
+                                        filetypes=[("JavaScript", "*.js *.cjs *.mjs"), ("All files", "*.*")])
+        if not fp:
+            return
+        try:
+            with open(fp, "r", encoding="utf-8-sig", errors="replace") as fh:
+                txt = fh.read()
+        except Exception as e:
+            messagebox.showerror("Replace JS", f"File porte parchhi na:\n{e}", parent=self.app)
+            return
+        if not txt.strip():
+            messagebox.showerror("Replace JS", "File ta faka.", parent=self.app)
+            return
+        if "--app" not in txt or "--only" not in txt:
+            if not messagebox.askyesno("Replace JS", "Ei JS e '--app' / '--only' option paoa jayni.\n"
+                                       "App render er somoy ei option gulo diye JS ke chalay (--app --in --out --only), "
+                                       "tai eta chalbe na-o pare.\n\nTobuo use korbo?", parent=self.app):
+                return
+        try:
+            os.makedirs(ANIM_BASE, exist_ok=True)
+            atomic_write(ANIM_CUSTOM_JS, txt)
+            atomic_write(ANIM_CUSTOM_JS + ".name", os.path.basename(fp))
+        except Exception as e:
+            messagebox.showerror("Replace JS", f"Save hoyni:\n{e}", parent=self.app)
+            return
+        self._js_sync()
+        self.app.note(f"Render ekhon theke {os.path.basename(fp)} diye hobe", OK)
+
+    def _restore_js(self):
+        had = os.path.isfile(ANIM_CUSTOM_JS)
+        for q in (ANIM_CUSTOM_JS, ANIM_CUSTOM_JS + ".name"):
+            try:
+                if os.path.exists(q):
+                    os.remove(q)
+            except Exception:
+                pass
+        try:                                                    # renderer folder er convert.js o default e ferot
+            if os.path.isdir(ANIM_RENDER_DIR):
+                atomic_write(os.path.join(ANIM_RENDER_DIR, "convert.js"), ANIM_CONVERT_JS)
+        except Exception:
+            pass
+        self._js_sync()
+        self.app.note("Default render code e ferot gelo" if had else "Already default e ache", OK)
 
     def _refresh_info(self):
         if not hasattr(self, "info_lbl"):
