@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.5.7"
+APP_VERSION = "3.5.8"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -24063,6 +24063,8 @@ class AnimRenderer:
             if os.path.exists(dst):
                 os.remove(dst)
         pending = {os.path.basename(s): (n, d) for n, s, d in renders}
+        if anim_custom_js_standalone():
+            return self._render_standalone(bid, name, node, renders, pending)
         p = self._popen([node, os.path.join(ANIM_RENDER_DIR, "convert.js"), "--app",
                          "--in", outd, "--out", rdir, "--only", ",".join(pending)], ANIM_RENDER_DIR)
         tail = collections.deque(maxlen=8)
@@ -24096,6 +24098,84 @@ class AnimRenderer:
             self._result(bid, num, False, " | ".join(tail))
         if pending:
             self.log(f"Render [{name}]: {len(pending)} ta hoyni \u2014 " + " | ".join(tail), "err")
+
+
+    def _render_standalone(self, bid, name, node, renders, pending):
+        """Custom JS jodi purono dhoroner hoy (--app nei; __dirname/input theke porhe, __dirname/output e lekhe):
+        HTML gulo renderer/input e copy kore, argument chhara node chalay, output theke mp4 gulo tule ane."""
+        inp, outp = os.path.join(ANIM_RENDER_DIR, "input"), os.path.join(ANIM_RENDER_DIR, "output")
+        for d in (inp, outp):
+            shutil.rmtree(d, ignore_errors=True)
+            os.makedirs(d, exist_ok=True)
+        self.log(f"Render [{name}]: custom JS (standalone mode) \u2014 {len(renders)} ta file renderer/input e dewa holo", "warn")
+        bystem = {}
+        for num, src, dst in renders:
+            shutil.copy2(src, os.path.join(inp, os.path.basename(src)))
+            bystem_key = os.path.splitext(os.path.basename(src))[0].lower()
+            bystem[bystem_key] = os.path.basename(src)
+
+        def finish(fname):
+            """Output e mp4 thakle dst e soriye DONE mark kore."""
+            if fname not in pending:
+                return
+            num, dst = pending[fname]
+            mp4 = os.path.join(outp, os.path.splitext(fname)[0] + ".mp4")
+            if os.path.isfile(mp4) and os.path.getsize(mp4) > 0:
+                try:
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.move(mp4, dst)
+                except Exception as e:
+                    pending.pop(fname)
+                    self._result(bid, num, False, str(e))
+                    self.log(f"Render [{name}] {num}: video soranor somoy error \u2014 {e}", "err")
+                    return
+                pending.pop(fname)
+                self._result(bid, num, True)
+                self.log(f"Render [{name}] {num}: done", "ok")
+
+        p = self._popen([node, os.path.join(ANIM_RENDER_DIR, "convert.js")], ANIM_RENDER_DIR)
+        tail = collections.deque(maxlen=8)
+        started = set()
+        for line in p.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            tail.append(line)
+            for fn, pc in re.findall(r"([^\s|]+\.html?)\s+(\d+)%", line):
+                if fn in pending:
+                    if fn not in started:
+                        started.add(fn)
+                        self.q.put((bid, pending[fn][0], "run", 0))
+                    self.q.put((bid, pending[fn][0], "run", pc))
+            m = re.search(r"([^\s:]+\.html?):\s*done\s*->", line)
+            if m:
+                finish(m.group(1))
+            m = re.search(r"([^\s:]+\.html?):\s*FAILED\s*-\s*(.*)", line)
+            if m and m.group(1) in pending:
+                fn = m.group(1)
+                num = pending.pop(fn)[0]
+                self._result(bid, num, False, m.group(2))
+                self.log(f"Render [{name}] {num}: FAIL \u2014 {m.group(2)}", "err")
+        p.wait()
+        if self.stop.is_set():
+            return
+        for fn in list(pending):                      # kono line na peleo output e video thakle dhore nei
+            finish(fn)
+        for num, _d in pending.values():
+            self._result(bid, num, False, " | ".join(tail))
+        if pending:
+            self.log(f"Render [{name}]: {len(pending)} ta hoyni \u2014 " + " | ".join(tail), "err")
+
+
+def anim_custom_js_standalone():
+    """Custom JS ache, kintu --app support kore na (purono standalone convert.js) -> True."""
+    try:
+        if os.path.isfile(ANIM_CUSTOM_JS):
+            t = read_text(ANIM_CUSTOM_JS)
+            return bool(t and t.strip()) and "--app" not in t
+    except Exception:
+        pass
+    return False
 
 
 class AnimStop(Exception):
@@ -29436,11 +29516,10 @@ class Tab3Anim(tk.Frame):
         if not txt.strip():
             messagebox.showerror("Replace JS", "File ta faka.", parent=self.app)
             return
-        if "--app" not in txt or "--only" not in txt:
-            if not messagebox.askyesno("Replace JS", "Ei JS e '--app' / '--only' option paoa jayni.\n"
-                                       "App render er somoy ei option gulo diye JS ke chalay (--app --in --out --only), "
-                                       "tai eta chalbe na-o pare.\n\nTobuo use korbo?", parent=self.app):
-                return
+        if "--app" not in txt:
+            messagebox.showinfo("Replace JS", "Ei JS ta purono (standalone) dhoroner \u2014 input/output folder nijei dhore.\n"
+                                "Tai render er somoy app HTML gulo renderer/input e copy kore JS chalabe, "
+                                "r renderer/output theke mp4 gulo tule nibe.", parent=self.app)
         try:
             os.makedirs(ANIM_BASE, exist_ok=True)
             atomic_write(ANIM_CUSTOM_JS, txt)
