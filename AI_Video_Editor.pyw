@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.5.8"
+APP_VERSION = "3.5.9"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -34765,6 +34765,54 @@ def _ensure_websocket():
         return False, ("websocket-client install hoy ni. CMD te 'pip install websocket-client' dao. (" + str(e)[:120] + ")")
 
 
+def _ensure_certifi():
+    """certifi (Mozilla CA bundle) import; na thakle pip install. Windows er purono certificate store er shomoshya ei fix kore."""
+    try:
+        import certifi  # noqa: F401
+        return True
+    except ImportError:
+        pass
+    try:
+        subprocess.check_call([find_python(), "-m", "pip", "install", "certifi"],
+                              creationflags=NOWIN, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        import importlib
+        importlib.invalidate_caches()
+        import certifi  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _is_cert_error(e):
+    return isinstance(e, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(e)
+
+
+def _ws_connect(url, key, timeout):
+    """WebSocket connect. -> (ws, mode)   mode = 'default' | 'certifi' | 'insecure'
+    1) normal verify  2) certifi CA bundle (PC er certificate store purono hole)
+    3) shesh option: verify chhara (sudhu certificate error hole; PC er tarikh/somoy thik korle lagbe na)."""
+    import websocket
+    hdr = ["X-Device-Key: " + key]
+    try:
+        return websocket.create_connection(url, timeout=timeout, header=hdr, origin=None), "default"
+    except Exception as e:
+        if not _is_cert_error(e):
+            raise
+    if _ensure_certifi():
+        import certifi
+        try:
+            return websocket.create_connection(url, timeout=timeout, header=hdr, origin=None,
+                                               sslopt={"ca_certs": certifi.where()}), "certifi"
+        except Exception as e:
+            if not _is_cert_error(e):
+                raise
+    return websocket.create_connection(url, timeout=timeout, header=hdr, origin=None,
+                                       sslopt={"cert_reqs": ssl.CERT_NONE, "check_hostname": False}), "insecure"
+
+
+_SSL_WARN = "⚠ SSL certificate verify hoy ni — PC er tarikh/somoy (Settings > Date & time) thik koro"
+
+
 class RemoteBridge:
     DEFAULTS = {"enabled": False, "url": "", "key": "", "tabs": {"1": True, "2": True, "3": True, "4": True},
                 "shot_quality": "Medium", "shot_width": 1280}
@@ -34897,7 +34945,7 @@ class RemoteBridge:
                 if not good:
                     raise RuntimeError(err)
                 import websocket
-                ws = websocket.create_connection(url, timeout=10, header=["X-Device-Key: " + key], origin=None)
+                ws, _mode = _ws_connect(url, key, 10)
                 ws.send("ping")
                 try:
                     ws.settimeout(5)
@@ -34906,6 +34954,8 @@ class RemoteBridge:
                     pass
                 ws.close()
                 ok, msg = True, "Connected ✓ (Worker thik ache, key thik ache)"
+                if _mode == "insecure":
+                    msg += "  " + _SSL_WARN
             except Exception as e:
                 ok, msg = False, self._err_text(e)
             self._in.put(("test", (cb, ok, msg)))
@@ -34938,13 +34988,13 @@ class RemoteBridge:
             t_conn = 0.0
             try:
                 self._set_status("Connecting")
-                ws = websocket.create_connection(url, timeout=12, header=["X-Device-Key: " + key], origin=None)
+                ws, _mode = _ws_connect(url, key, 12)
                 self._ws = ws
                 ws.settimeout(0.5)
                 t_conn = time.time()
                 self.last_ping = t_conn
                 self._need_full = True
-                self._set_status("Connected")
+                self._set_status("Connected", _SSL_WARN if _mode == "insecure" else "")
                 ws.send(json.dumps({"t": "hello", "v": 1, "app": APP_VERSION,
                                     "tabs": [int(n) for n in "1234" if self.cfg["tabs"].get(n)]}))
                 last_ping_sent, last_logs = time.time(), 0.0
