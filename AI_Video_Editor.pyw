@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.6.0"
+APP_VERSION = "3.6.1"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -33933,9 +33933,35 @@ class Tab4Flow(tk.Frame):
             return len(self._find(page, FLOW_SCOPE_DLG)) < before
         return False
 
+    def _skip_tour(self, page):
+        """Notun Flow homepage tour popup ('1 / 3 Welcome to the new Flow homepage' + Next / Skip) hole Skip click."""
+        step = self._find(page, "div,span,p", r"^\d+\s*/\s*\d+$")
+        welcome = self._find(page, "div,span,p,h1,h2,h3", r"Welcome to the new Flow|Start fast with")
+        if not (step or welcome):
+            return False
+        sk = [x for x in self._find(page, FLOW_CLICKABLE + ",div,span", r"^Skip( tour)?$")
+              if not x["disabled"] and x["w"] < 250 and x["h"] < 100]
+        if not sk:
+            return False
+        it = min(sk, key=_flow_area)
+        self._log("  tour popup: Skip click")
+        self._click_it(page, it)
+        self._fw(page, 600)
+        if self._find(page, "div,span,p", r"^\d+\s*/\s*\d+$") or self._find(page, "div,span,p,h1,h2,h3", r"Welcome to the new Flow"):
+            try:                                            # click lage ni -> real locator click
+                l = page.get_by_role("button", name=re.compile(r"^Skip", re.I)).first
+                if l.count():
+                    l.click(timeout=2500)
+                    self._fw(page, 600)
+            except FlowStop:
+                raise
+            except Exception:
+                pass
+        return True
+
     def _dismiss(self, page, rounds=4, wait=900):
         for _ in range(rounds):
-            if not (self._changelog(page) or self._close_generic(page)):
+            if not (self._skip_tour(page) or self._changelog(page) or self._close_generic(page)):
                 break
             self._fw(page, wait)
 
@@ -34022,6 +34048,61 @@ class Tab4Flow(tk.Frame):
             pass
         return False
 
+    def _scroll_target_visible(self, page, getter):
+        """Element jodi viewport er baire (niche/upore) thake, wheel diye scroll kore screen er vitore ana. Notun rect (ba None) ferot dey."""
+        it = None
+        for _ in range(10):
+            c = getter()
+            if not c:
+                return None
+            it = min(c, key=_flow_area)
+            try:
+                H = page.evaluate("window.innerHeight")
+            except Exception:
+                return it
+            if it["y"] >= 60 and it["y"] + it["h"] <= H - 30:
+                return it
+            try:
+                vp = page.viewport_size or {"width": 1366, "height": 800}
+                page.mouse.move(vp["width"] / 2, min(H / 2, 400), steps=3)
+                if it["y"] + it["h"] > H - 30:
+                    page.mouse.wheel(0, int(min(500, max(150, it["y"] + it["h"] - H + 160))))
+                else:
+                    page.mouse.wheel(0, -300)
+            except Exception:
+                pass
+            self._fw(page, 500)
+        return it
+
+    def _click_new_project(self, page):
+        it = self._scroll_target_visible(page, lambda: self._find_new_project(page))
+        if it is None:
+            return False
+        self._log(f"  New project click @({int(it['x'])},{int(it['y'])}) {' '.join(it['text'].split())[:30]}")
+        self._click_it(page, it)
+        for _ in range(12):                                 # ~6s: project khulle URL e /project/ ashbe
+            self._fw(page, 500)
+            if "/project/" in page.url:
+                return True
+        # click kaj kore ni -> Playwright locator diye real click (button / text)
+        self._log("  New project: click e URL bodlay ni \u2014 locator diye abar try", "warn")
+        for loc in (lambda: page.get_by_role("button", name=re.compile(r"New\s*project", re.I)),
+                    lambda: page.get_by_text(re.compile(r"New\s*project", re.I))):
+            try:
+                l = loc().first
+                if l.count():
+                    l.scroll_into_view_if_needed(timeout=3000)
+                    l.click(timeout=4000)
+                    for _ in range(14):
+                        self._fw(page, 500)
+                        if "/project/" in page.url:
+                            return True
+            except FlowStop:
+                raise
+            except Exception:
+                continue
+        return False
+
     def _open_new_project(self, page):
         self._step("'New project' button khujchi")
         t0 = time.time()
@@ -34040,12 +34121,9 @@ class Tab4Flow(tk.Frame):
                         self._fw(page, 500)
                         c = self._find_new_project(page)
             if c:
-                self._log("  New project click")
-                self._click_it(page, min(c, key=_flow_area))
-                for _ in range(40):
-                    self._fw(page, 500)
-                    if "/project/" in page.url:
-                        return
+                if self._click_new_project(page):
+                    return
+                self._fw(page, 1000)
             else:
                 self._fw(page, 1000)
         self._shot(page, "newproject")
@@ -34082,13 +34160,73 @@ class Tab4Flow(tk.Frame):
         except Exception:
             return None
 
+    # ───── Flow Agent side panel + toggle (Dec 2026 update) ─────
+    def _agent_panel_open(self, page):
+        """Project khular por dan dike 'Untitled session / What would you like to create?' side panel khule jay."""
+        return bool(self._find(page, "div,span,p,h1,h2,h3",
+                               r"^Untitled session$|^What would you like to create\?$|Learn about generation costs"))
+
+    def _close_agent_panel(self, page):
+        if not self._agent_panel_open(page):
+            return False
+        for k in range(3):
+            self._step(f"Side panel (Untitled session) bondho korchi (try {k + 1}/3)")
+            try:
+                W = page.evaluate("window.innerWidth")
+            except Exception:
+                W = 1300
+            cands = [x for x in self._find(page, FLOW_CLICKABLE + ",i,span",
+                                           r"^(close|right_panel_close|close_side_panel)$|close\s*(side\s*)?panel")
+                     if x["x"] > W * 0.55 and x["y"] < 300]
+            if not cands:                      # fallback: panel header er sobcheye dan er icon button
+                cands = [x for x in self._find(page, FLOW_CLICKABLE)
+                         if x["x"] > W * 0.72 and x["y"] < 260 and x["w"] < 80 and x["y"] > 120]
+            if not cands:
+                self._fw(page, 700)
+                continue
+            it = max(cands, key=lambda i: i["x"])
+            self._log("  side panel close click: " + " ".join((it["label"] or it["text"] or "?").split())[:30]
+                      + f" @({int(it['x'])},{int(it['y'])})")
+            self._click_it(page, it)
+            self._fw(page, 900)
+            if not self._agent_panel_open(page):
+                self._log("  side panel bondho \u2713", "ok")
+                return True
+        self._log("  side panel bondho kora gelo na", "warn")
+        self._shot(page, "side_panel")
+        return False
+
+    def _agent_label_state(self, it):
+        """aria-label/title 'Turn off Flow Agent' => agent ON; 'Turn on Flow Agent' => OFF. Na pele None."""
+        t = " ".join((it["label"] + " " + it["title"] + " " + it["text"]).split())
+        if re.search(r"turn\s+off\s+flow\s*agent", t, re.I):
+            return True
+        if re.search(r"turn\s+on\s+flow\s*agent", t, re.I):
+            return False
+        return None
+
     def _find_agent_toggle(self, page):
-        its = self._find(page, '[role="switch"],[role="checkbox"],input[type="checkbox"]')
+        # 1) label e 'Turn on/off Flow Agent'
+        its = [i for i in self._find(page, FLOW_CLICKABLE + ",[role=\"switch\"],div,span", r"Turn\s+(on|off)\s+Flow\s*Agent")
+               if i["w"] < 200 and i["h"] < 90]
+        if its:
+            return min(its, key=_flow_area)
+        its = self._find(page, '[role=\"switch\"],[role=\"checkbox\"],input[type=\"checkbox\"]')
         if its:
             return max(its, key=lambda i: i["y"])
         its = [i for i in self._find(page, FLOW_CLICKABLE + ",div,span", r"Flow\s*Agent") if i["w"] < 200 and i["h"] < 90]
         if its:
             return min(its, key=_flow_area)
+        # 2) prompt bar er submit arrow er thik bam pashe je toggle pill ache
+        arrows = [i for i in self._find(page, FLOW_CLICKABLE, r"arrow_forward|Start generation|Send|Submit")
+                  if i["w"] < 90 and i["y"] > 300]
+        if arrows:
+            ar = max(arrows, key=lambda i: i["y"])
+            cy = ar["y"] + ar["h"] / 2
+            near = [i for i in self._find(page, FLOW_CLICKABLE)
+                    if i["x"] + i["w"] <= ar["x"] + 4 and abs(i["y"] + i["h"] / 2 - cy) < 25 and 30 <= i["w"] <= 100]
+            if near:
+                return max(near, key=lambda i: i["x"])
         pill = self._pill(page)
         if pill:
             cy = pill["y"] + pill["h"] / 2
@@ -34100,22 +34238,27 @@ class Tab4Flow(tk.Frame):
 
     def _agent_off(self, page):
         for k in range(4):
+            self._close_agent_panel(page)                        # side panel khola thakle age bondho
             self._step(f"Flow Agent toggle khujchi (try {k + 1}/4)")
             tg = self._find_agent_toggle(page)
             if tg is None:
                 self._fw(page, 800)
                 continue
-            on = self._toggle_is_on(page, tg)
+            on = self._agent_label_state(tg)
+            if on is None:
+                on = self._toggle_is_on(page, tg)
             if on is False:
                 self._log("  Launch Flow Agent: off (ager moto-i)")
+                self._close_agent_panel(page)
                 return
             if on is None:
                 self._log("  Launch Flow Agent er state bujhte parini \u2014 skip korlam", "warn")
                 self._shot(page, "agent_toggle")
                 return
-            self._log("  Launch Flow Agent: ON chilo \u2192 off korchi")
+            self._log("  Launch Flow Agent: ON chilo \u2192 'Turn off Flow Agent' click")
             self._click_it(page, tg)
-            self._fw(page, 900)
+            self._fw(page, 1000)
+            self._close_agent_panel(page)                        # toggle korle side panel khule jete pare
             self._dismiss(page, rounds=2)
         self._log("  Launch Flow Agent toggle off kora gelo na", "warn")
         self._shot(page, "agent_toggle")
@@ -34226,6 +34369,7 @@ class Tab4Flow(tk.Frame):
                 break
             self._fw(page, 1000)
         self._dismiss(page, rounds=3, wait=900)
+        self._close_agent_panel(page)                       # notun Flow: project khulei dan e side panel khule jay
         self._ensure_create_view(page)                      # Scenes e chole gele All media e fera
         self._collapse_sidebar(page)
         self._ensure_create_view(page)
