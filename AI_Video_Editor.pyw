@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.5.9"
+APP_VERSION = "3.6.0"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -31367,6 +31367,7 @@ FLOW_PAUSE_BEFORE = (1.2, 3.5)  # Generate click er age human-like pause (sec)
 FLOW_PAUSE_AFTER = (2.0, 5.0)   # Generate click er pore pause (sec)
 # site English, kintu account Bangla hote pare -> duita bhashatei match kore
 FLOW_RX_NEWPROJ = r"New\s*project|\u09a8\u09a4\u09c1\u09a8\s*\u09aa\u09cd\u09b0\u09cb\u099c\u09c7\u0995\u09cd\u099f|\u09a8\u09a4\u09c1\u09a8\s*\u09aa\u09cd\u09b0\u0995\u09b2\u09cd\u09aa"
+FLOW_RX_PROJECTS_TAB = r"(^|\s)Projects$"      # notun Flow home: Quick Flows / Projects / Academy tab
 FLOW_RX_START = r"Get\s*started|\u09b6\u09c1\u09b0\u09c1\s*\u0995\u09b0\u09c1\u09a8"
 FLOW_RX_CLOSE = (r"^(close|dismiss|got it|no thanks|not now|skip|maybe later|\u00d7|\u2715|\u2716|"
                  r"\u09ac\u09a8\u09cd\u09a7.*|\u09a0\u09bf\u0995 \u0986\u099b\u09c7|\u098f\u0996\u09a8 \u09a8\u09af\u09bc)$")
@@ -33946,19 +33947,98 @@ class Tab4Flow(tk.Frame):
                 return True
             if self._find(page, FLOW_CLICKABLE, FLOW_RX_NEWPROJ):
                 return False
+            if self._find(page, FLOW_CLICKABLE + ",div,span", FLOW_RX_PROJECTS_TAB):      # notun Flow home: 'Projects' tab thakle login ache
+                return False
             if self._find(page, FLOW_CLICKABLE + ",div,span", r"Create with Google Flow|^Sign in$"):
                 return True
             self._fw(page, 2500)                            # page ekhono load hocche
         return False
 
+    def _find_new_project(self, page):
+        c = [x for x in self._find(page, FLOW_CLICKABLE, FLOW_RX_NEWPROJ) if not x["disabled"]]
+        if not c:
+            c = [x for x in self._find(page, "div,span,p", FLOW_RX_NEWPROJ) if len(x["text"]) < 40]
+        return c
+
+    def _projects_candidates(self, page):
+        """'Projects' tab: button/tab/div/span, ba sobcheye chhoto element jar nijer text 'Projects'."""
+        c = [x for x in self._find(page, FLOW_CLICKABLE + ",a,div,span,p,li", FLOW_RX_PROJECTS_TAB)
+             if not x["disabled"] and x["w"] < 400 and x["h"] < 120]
+        return c
+
+    def _open_projects_tab(self, page, first=True):
+        """Notun Flow home: ektu niche scroll kore 'Projects' button e click (tab 4 update, Dec 2026)."""
+        if first:
+            self._step("Flow home e ektu niche scroll korchi")
+            try:
+                page.evaluate("window.scrollTo(0, 0)")          # age upore niye ashi (ager step e scroll kore thakle)
+            except Exception:
+                pass
+            self._fw(page, 400)
+            try:
+                vp = page.viewport_size or {"width": 1366, "height": 800}
+                page.mouse.move(vp["width"] / 2, vp["height"] / 2, steps=4)
+                page.mouse.wheel(0, 350)
+            except Exception:
+                pass
+            self._fw(page, 900)
+        self._step("'Projects' button khujchi")
+        c = self._projects_candidates(page)
+        if c:
+            it = min(c, key=_flow_area)
+            self._log("  Projects click: " + " ".join(it["text"].split())[:40] + f" @({int(it['x'])},{int(it['y'])})")
+            if it["y"] < 0 or it["y"] + it["h"] > (page.viewport_size or {"height": 800})["height"]:
+                try:
+                    page.mouse.wheel(0, int(it["y"] - 200))
+                    self._fw(page, 600)
+                    c2 = self._projects_candidates(page)
+                    if c2:
+                        it = min(c2, key=_flow_area)
+                except Exception:
+                    pass
+            self._click_it(page, it)
+            self._fw(page, 1200)
+            return True
+        # fallback: Playwright locator
+        for loc in (lambda: page.get_by_role("tab", name=re.compile(r"Projects", re.I)),
+                    lambda: page.get_by_role("button", name=re.compile(r"Projects", re.I)),
+                    lambda: page.get_by_text(re.compile(r"^\s*Projects\s*$", re.I))):
+            try:
+                l = loc().first
+                if l.count() and l.is_visible():
+                    self._log("  Projects click (locator fallback)")
+                    l.scroll_into_view_if_needed(timeout=2000)
+                    l.click(timeout=3000)
+                    self._fw(page, 1200)
+                    return True
+            except Exception:
+                continue
+        # debug: page e 'project' likha ki ki ache
+        try:
+            seen = self._find(page, FLOW_CLICKABLE + ",a,div,span", r"project|quick|academy")
+            names = sorted({" ".join(x["text"].split())[:30] + f"@({int(x['x'])},{int(x['y'])})" for x in seen})[:12]
+            self._log("  Projects pawa gelo na. page e: " + " | ".join(names) + f"  url={page.url}", "warn")
+        except Exception:
+            pass
+        return False
+
     def _open_new_project(self, page):
         self._step("'New project' button khujchi")
         t0 = time.time()
+        tab_tries = 0
         while time.time() - t0 < 70:
             self._dismiss(page, rounds=3)
-            c = [x for x in self._find(page, FLOW_CLICKABLE, FLOW_RX_NEWPROJ) if not x["disabled"]]
-            if not c:
-                c = [x for x in self._find(page, "div,span,p", FLOW_RX_NEWPROJ) if len(x["text"]) < 40]
+            c = self._find_new_project(page)
+            if not c and tab_tries < 4:
+                # New project nei -> Projects tab e jete hobe (scroll -> Projects -> New project)
+                tab_tries += 1
+                if self._open_projects_tab(page, first=(tab_tries == 1)):
+                    c = self._find_new_project(page)
+                    for _ in range(6):                      # tab er content load howar opekkha
+                        if c:
+                            break
+                        self._fw(page, 500)
+                        c = self._find_new_project(page)
             if c:
                 self._log("  New project click")
                 self._click_it(page, min(c, key=_flow_area))
