@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.6.1"
+APP_VERSION = "3.6.2"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -31367,6 +31367,7 @@ FLOW_PAUSE_BEFORE = (1.2, 3.5)  # Generate click er age human-like pause (sec)
 FLOW_PAUSE_AFTER = (2.0, 5.0)   # Generate click er pore pause (sec)
 # site English, kintu account Bangla hote pare -> duita bhashatei match kore
 FLOW_RX_NEWPROJ = r"New\s*project|\u09a8\u09a4\u09c1\u09a8\s*\u09aa\u09cd\u09b0\u09cb\u099c\u09c7\u0995\u09cd\u099f|\u09a8\u09a4\u09c1\u09a8\s*\u09aa\u09cd\u09b0\u0995\u09b2\u09cd\u09aa"
+FLOW_AFTER = (("none", "Kichu na (PC ager moto cholbe)"), ("sleep", "PC Sleep"), ("shutdown", "PC Shutdown"))
 FLOW_RX_PROJECTS_TAB = r"(^|\s)Projects$"      # notun Flow home: Quick Flows / Projects / Academy tab
 FLOW_RX_START = r"Get\s*started|\u09b6\u09c1\u09b0\u09c1\s*\u0995\u09b0\u09c1\u09a8"
 FLOW_RX_CLOSE = (r"^(close|dismiss|got it|no thanks|not now|skip|maybe later|\u00d7|\u2715|\u2716|"
@@ -32024,6 +32025,20 @@ class Tab4Flow(tk.Frame):
         mkbtn(bb, "Reset limit lock", self._reset_usage, "ghost", pady=3, padx=12).pack(side="left", padx=8)
         self._refresh_profiles()
 
+        card3 = tk.Frame(f, bg=PANEL)
+        card3.pack(fill="x", padx=22, pady=(0, 10))
+        in3 = tk.Frame(card3, bg=PANEL)
+        in3.pack(fill="x", padx=16, pady=14)
+        mklabel(in3, "Kaj shesh hole PC", 10, FG, True, bg=PANEL, anchor="w").pack(fill="x")
+        cur_a = str(self.cfg.get("after_action") or "none")
+        self.after_var = tk.StringVar(value=next((l for k, l in FLOW_AFTER if k == cur_a), FLOW_AFTER[0][1]))
+        ttk.Combobox(in3, textvariable=self.after_var, values=[l for _, l in FLOW_AFTER],
+                     state="readonly", width=34).pack(anchor="w", pady=(4, 6))
+        mklabel(in3, "Sob video shesh (ba credit/limit e kaj thame gele) hole 60 second countdown + Cancel button dekhabe, "
+                     "tarpor PC Sleep ba Shutdown hobe. STOP / FORCE STOP chaple PC bondho hobe na.", 9, MUTED,
+                bg=PANEL, anchor="w", justify="left", wraplength=620).pack(fill="x")
+        self.after_var.trace_add("write", lambda *a: self._cfg_changed())
+
     def _flow_profiles(self):
         data = _json_load(ANIM_CHROME, [])
         return [d for d in (data if isinstance(data, list) else [])
@@ -32058,8 +32073,88 @@ class Tab4Flow(tk.Frame):
         except Exception:
             return 1
 
+    def _after_action(self):
+        try:
+            lab = self.after_var.get()
+            return next((k for k, l in FLOW_AFTER if l == lab), "none")
+        except Exception:
+            return str((getattr(self, "cfg", {}) or {}).get("after_action") or "none")
+
+    def _flow_power(self, act):
+        try:
+            if sys.platform.startswith("win"):
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                if act == "shutdown":
+                    subprocess.Popen(["shutdown", "/s", "/t", "5", "/c", "AI Video Editor: Flow kaj shesh"], creationflags=flags)
+                else:
+                    subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], creationflags=flags)
+            elif sys.platform == "darwin":
+                subprocess.Popen(["osascript", "-e", "tell application \"System Events\" to " + ("shut down" if act == "shutdown" else "sleep")])
+            else:
+                subprocess.Popen(["systemctl", "poweroff" if act == "shutdown" else "suspend"])
+        except Exception as ex:
+            self._log(f"PC {act} kora gelo na: {ex}", "err")
+
+    def _flow_after_finish(self):
+        """Kaj normal bhabe shesh hole (STOP na) PC Sleep/Shutdown \u2014 60s countdown + Cancel."""
+        act = self._after_action()
+        if act not in ("shutdown", "sleep") or self.is_running():
+            return
+        name = dict(FLOW_AFTER).get(act, act)
+        secs = 60
+        self._log(f"Flow kaj shesh \u2014 {secs}s por {name} hobe (Cancel korte countdown window e chapun)", "warn")
+        win = tk.Toplevel(self)
+        win.title(name)
+        win.configure(bg=PANEL)
+        win.attributes("-topmost", True)
+        win.resizable(False, False)
+        lbl = mklabel(win, "", 12, FG, True, bg=PANEL)
+        lbl.pack(padx=30, pady=(22, 8))
+        mklabel(win, "Cancel chaple PC bondho hobe na.", 9, MUTED, bg=PANEL).pack(padx=30)
+        brow = tk.Frame(win, bg=PANEL)
+        brow.pack(pady=18)
+        state = {"left": secs, "job": None, "dead": False}
+
+        def close():
+            state["dead"] = True
+            if state["job"]:
+                try:
+                    win.after_cancel(state["job"])
+                except Exception:
+                    pass
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+
+        def cancel():
+            close()
+            self._log(f"{name} cancel kora hoyeche", "warn")
+
+        def go():
+            close()
+            self._log(f"{name} hochhe\u2026", "warn")
+            self.after(500, lambda: self._flow_power(act))
+
+        def tick():
+            if state["dead"]:
+                return
+            m, sec = divmod(state["left"], 60)
+            lbl.configure(text=f"{name} hobe  {m:02d}:{sec:02d}  por")
+            if state["left"] <= 0:
+                go()
+                return
+            state["left"] -= 1
+            state["job"] = win.after(1000, tick)
+
+        mkbtn(brow, "Cancel", cancel, "danger", padx=18).pack(side="left", padx=6)
+        mkbtn(brow, "Ekhoni koro", go, "ghost", padx=14).pack(side="left", padx=6)
+        win.protocol("WM_DELETE_WINDOW", cancel)
+        tick()
+
     def _save_cfg(self):
-        self.cfg = {"ratio": self._ratio(), "out_dir": self.out_dir, "threads": self._threads()}
+        self.cfg = {"ratio": self._ratio(), "out_dir": self.out_dir, "threads": self._threads(),
+                    "after_action": self._after_action()}
         os.makedirs(FLOW_BASE, exist_ok=True)
         atomic_write(FLOW_SETTINGS, json.dumps(self.cfg, ensure_ascii=False, indent=1))
 
@@ -33618,14 +33713,26 @@ class Tab4Flow(tk.Frame):
         SNAP = 'div,span,li,p,button,a,[role]'
         snap = lambda: {(" ".join(x["text"].split())[:50], round(x["x"] / 8), round(x["y"] / 8)) for x in self._find(page, SNAP)}
         before = snap()
-        if e["tries"] == 2:                                   # 2nd try: JS click (mouse click kaj na korle)
-            self._log("  Download: JS click (2nd try)", "dim")
-            try:
-                page.evaluate("""(r) => { const el = document.elementFromPoint(r.x, r.y);
-                    const b = el && (el.closest('button,[role=button],a') || el); if (b) b.click(); }""",
-                              {"x": b["x"] + b["w"] / 2, "y": b["y"] + b["h"] / 2})
-            except Exception:
-                self._click_it(page, b)
+        # Ekta-i video thakle page scroll hoy na, tile upore thake ar header/toolbar Download button er upor dhake
+        # -> mouse click onno element e pore. Tai age dekhi click point e asol Download button ache kina.
+        try:
+            hit = page.evaluate("""([x, y]) => { const e = document.elementFromPoint(x, y); if (!e) return '';
+                const c = e.closest('button,[role=button]');
+                return c ? ((c.getAttribute('aria-label') || '') + ' ' + (c.innerText || '')).trim().slice(0, 40) : ('#' + e.tagName); }""",
+                                [b["x"] + b["w"] / 2, b["y"] + b["h"] / 2]) or ""
+        except Exception:
+            hit = ""
+        blocked = not re.search(r"download", hit, re.I)
+        if blocked or e["tries"] == 2:                        # DOM click: overlay thakleo ashol button e click pore
+            self._log("  Download: DOM click (" + (f"click point e onno element ache: {hit!r}" if blocked else "2nd try") + ")", "dim")
+            ok_js = self._js_click_rect(page, b)
+            if not ok_js:
+                try:
+                    page.evaluate("""(r) => { const el = document.elementFromPoint(r.x, r.y);
+                        const b = el && (el.closest('button,[role=button],a') || el); if (b) b.click(); }""",
+                                  {"x": b["x"] + b["w"] / 2, "y": b["y"] + b["h"] / 2})
+                except Exception:
+                    self._click_it(page, b)
         else:
             self._click_it(page, b)
         # Download click er por file start hote 5-15s lage -> ekbar click kore 30s porjonto opekkha (abar click na)
@@ -34163,31 +34270,39 @@ class Tab4Flow(tk.Frame):
     # ───── Flow Agent side panel + toggle (Dec 2026 update) ─────
     def _agent_panel_open(self, page):
         """Project khular por dan dike 'Untitled session / What would you like to create?' side panel khule jay."""
-        return bool(self._find(page, "div,span,p,h1,h2,h3",
-                               r"^Untitled session$|^What would you like to create\?$|Learn about generation costs"))
+        if self._find(page, "div,span,p,h1,h2,h3",
+                      r"^Untitled session$|^What would you like to create\?$|Learn about generation costs|Show me the keyboard shortcuts"):
+            return True
+        return bool(self._find(page, FLOW_CLICKABLE, r"right_panel_close"))
 
     def _close_agent_panel(self, page):
         if not self._agent_panel_open(page):
             return False
-        for k in range(3):
-            self._step(f"Side panel (Untitled session) bondho korchi (try {k + 1}/3)")
+        for k in range(4):
+            self._step(f"Side panel (Untitled session) bondho korchi (try {k + 1}/4)")
             try:
                 W = page.evaluate("window.innerWidth")
             except Exception:
                 W = 1300
             cands = [x for x in self._find(page, FLOW_CLICKABLE + ",i,span",
-                                           r"^(close|right_panel_close|close_side_panel)$|close\s*(side\s*)?panel")
+                                           r"^(close|right_panel_close|close_side_panel)$|close\s*(side\s*)?panel|right_panel_close")
                      if x["x"] > W * 0.55 and x["y"] < 300]
             if not cands:                      # fallback: panel header er sobcheye dan er icon button
                 cands = [x for x in self._find(page, FLOW_CLICKABLE)
-                         if x["x"] > W * 0.72 and x["y"] < 260 and x["w"] < 80 and x["y"] > 120]
-            if not cands:
-                self._fw(page, 700)
-                continue
-            it = max(cands, key=lambda i: i["x"])
-            self._log("  side panel close click: " + " ".join((it["label"] or it["text"] or "?").split())[:30]
-                      + f" @({int(it['x'])},{int(it['y'])})")
-            self._click_it(page, it)
+                         if x["x"] > W * 0.72 and x["y"] < 260 and x["w"] < 80 and x["y"] > 100]
+            if cands:
+                it = max(cands, key=lambda i: i["x"])
+                self._log("  side panel close click: " + " ".join((it["label"] or it["text"] or "?").split())[:30]
+                          + f" @({int(it['x'])},{int(it['y'])})")
+                if k >= 2 and not self._js_click_rect(page, it):      # 3rd/4th try: DOM click
+                    self._click_it(page, it)
+                elif k < 2:
+                    self._click_it(page, it)
+            else:
+                try:
+                    page.keyboard.press("Escape")
+                except Exception:
+                    pass
             self._fw(page, 900)
             if not self._agent_panel_open(page):
                 self._log("  side panel bondho \u2713", "ok")
@@ -34205,61 +34320,82 @@ class Tab4Flow(tk.Frame):
             return False
         return None
 
-    def _find_agent_toggle(self, page):
-        # 1) label e 'Turn on/off Flow Agent'
-        its = [i for i in self._find(page, FLOW_CLICKABLE + ",[role=\"switch\"],div,span", r"Turn\s+(on|off)\s+Flow\s*Agent")
-               if i["w"] < 200 and i["h"] < 90]
-        if its:
-            return min(its, key=_flow_area)
-        its = self._find(page, '[role=\"switch\"],[role=\"checkbox\"],input[type=\"checkbox\"]')
-        if its:
-            return max(its, key=lambda i: i["y"])
-        its = [i for i in self._find(page, FLOW_CLICKABLE + ",div,span", r"Flow\s*Agent") if i["w"] < 200 and i["h"] < 90]
-        if its:
-            return min(its, key=_flow_area)
-        # 2) prompt bar er submit arrow er thik bam pashe je toggle pill ache
-        arrows = [i for i in self._find(page, FLOW_CLICKABLE, r"arrow_forward|Start generation|Send|Submit")
-                  if i["w"] < 90 and i["y"] > 300]
+    def _agent_mode_on(self, page):
+        """Agent ON hole prompt bar e 'Drop a reference or describe a shot' + 'Use side panel' thake, 'Video \u00b7 720p' pill thake na.
+        Agent OFF hole setting pill ('Video \u00b7 720p \u00b7 8s ... x1') thake. Return True / False / None(bujhte parini)."""
+        if self._pill(page):
+            return False
+        if self._find(page, FLOW_CLICKABLE + ",div,span,p", r"Drop a reference or describe a shot|Use side panel|Turn off Flow\s*Agent|Describe your goal"):
+            return True
+        return None
+
+    def _agent_toggle_candidates(self, page):
+        out, seen = [], set()
+
+        def add(it):
+            k = (round(it["x"] / 6), round(it["y"] / 6))
+            if k not in seen:
+                seen.add(k)
+                out.append(it)
+        for i in self._find(page, FLOW_CLICKABLE + ",[role=\"switch\"],div,span", r"Turn\s+(on|off)\s+Flow\s*Agent"):
+            if i["w"] < 200 and i["h"] < 90:
+                add(i)
+        for i in self._find(page, '[role=\"switch\"],[role=\"checkbox\"],input[type=\"checkbox\"]'):
+            if i["y"] > 300:
+                add(i)
+        for i in self._find(page, FLOW_CLICKABLE + ",div,span", r"Flow\s*Agent"):
+            if i["w"] < 200 and i["h"] < 90 and i["y"] > 300:
+                add(i)
+        try:
+            H = page.evaluate("window.innerHeight")
+        except Exception:
+            H = 800
+        arrows = [i for i in self._find(page, FLOW_CLICKABLE, r"arrow_forward|arrow_upward|Start generation|^Send$|^Submit$")
+                  if i["w"] < 100 and i["y"] > H * 0.6]
         if arrows:
             ar = max(arrows, key=lambda i: i["y"])
             cy = ar["y"] + ar["h"] / 2
-            near = [i for i in self._find(page, FLOW_CLICKABLE)
-                    if i["x"] + i["w"] <= ar["x"] + 4 and abs(i["y"] + i["h"] / 2 - cy) < 25 and 30 <= i["w"] <= 100]
-            if near:
-                return max(near, key=lambda i: i["x"])
-        pill = self._pill(page)
-        if pill:
-            cy = pill["y"] + pill["h"] / 2
-            near = [i for i in self._find(page, FLOW_CLICKABLE)
-                    if i["x"] > pill["x"] + pill["w"] - 2 and abs(i["y"] + i["h"] / 2 - cy) < 30]
-            if near:
-                return min(near, key=lambda i: i["x"])
-        return None
+            near = [i for i in self._find(page, "button,[role],mat-slide-toggle,label,div,span,input,i")
+                    if abs(i["y"] + i["h"] / 2 - cy) < 26 and i["x"] + i["w"] <= ar["x"] + 4
+                    and i["x"] >= ar["x"] - 220 and 36 <= i["w"] <= 110 and 18 <= i["h"] <= 60]
+            for i in sorted(near, key=lambda i: ar["x"] - (i["x"] + i["w"]))[:3]:
+                add(i)
+            add({"x": ar["x"] - 66, "y": cy - 14, "w": 52, "h": 28, "text": "", "label": "", "title": "",
+                 "state": "", "disabled": False, "bg": "", "val": "", "cls": ""})      # screenshot er mote toggle er jayga
+        return out
+
+    def _find_agent_toggle(self, page):
+        c = self._agent_toggle_candidates(page)
+        return c[0] if c else None
 
     def _agent_off(self, page):
-        for k in range(4):
+        tries = 0
+        for k in range(7):
             self._close_agent_panel(page)                        # side panel khola thakle age bondho
-            self._step(f"Flow Agent toggle khujchi (try {k + 1}/4)")
-            tg = self._find_agent_toggle(page)
-            if tg is None:
+            self._step(f"Flow Agent off korchi (try {k + 1}/7)")
+            mode = self._agent_mode_on(page)
+            if mode is False:
+                self._log("  Launch Flow Agent: off \u2713 (prompt bar e Video pill ache)", "ok")
+                return
+            if mode is None and k < 3:
+                self._fw(page, 1000)                             # prompt bar ekhono load hocche
+                continue
+            cands = self._agent_toggle_candidates(page)
+            if not cands:
                 self._fw(page, 800)
                 continue
-            on = self._agent_label_state(tg)
-            if on is None:
-                on = self._toggle_is_on(page, tg)
-            if on is False:
-                self._log("  Launch Flow Agent: off (ager moto-i)")
-                self._close_agent_panel(page)
-                return
-            if on is None:
-                self._log("  Launch Flow Agent er state bujhte parini \u2014 skip korlam", "warn")
-                self._shot(page, "agent_toggle")
-                return
-            self._log("  Launch Flow Agent: ON chilo \u2192 'Turn off Flow Agent' click")
-            self._click_it(page, tg)
-            self._fw(page, 1000)
+            it = cands[tries % len(cands)]
+            tries += 1
+            self._log("  Flow Agent ON \u2192 toggle click: " + " ".join((it["label"] or it["text"] or "?").split())[:30]
+                      + f" @({int(it['x'])},{int(it['y'])}) [candidate {tries}/{len(cands)}]")
+            self._click_it(page, it)
+            self._fw(page, 1300)
             self._close_agent_panel(page)                        # toggle korle side panel khule jete pare
             self._dismiss(page, rounds=2)
+        self._close_agent_panel(page)
+        if self._agent_mode_on(page) is False:
+            self._log("  Launch Flow Agent: off \u2713", "ok")
+            return
         self._log("  Launch Flow Agent toggle off kora gelo na", "warn")
         self._shot(page, "agent_toggle")
 
@@ -34888,6 +35024,7 @@ class Tab4Flow(tk.Frame):
                     self.run_lbl.configure(text="Stopped" if it[1] else "Done", fg=WARN if it[1] else OK)
                     if not it[1]:
                         self.pbar["value"] = 100
+                        self.after(800, self._flow_after_finish)      # STOP na, normal shesh \u2192 PC sleep/shutdown (jodi select kora thake)
         except Exception:
             pass
         self.after(150, self._pump)
