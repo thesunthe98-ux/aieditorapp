@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.6.2"
+APP_VERSION = "3.6.3"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -35002,7 +35002,7 @@ class Tab4Flow(tk.Frame):
                     it[1].setdefault("busy", set()).discard(it[2])
                     self._sc_ticks(it[1])
                 elif it[0] == "alert":
-                    messagebox.showerror(it[1], it[2], parent=self.app)
+                    pass                                  # popup bondho: karon Live log e lekha thake
                 elif it[0] == "prog":
                     self.pbar["value"] = it[1]
                 elif it[0] == "end":
