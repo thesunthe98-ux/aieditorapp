@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.6.3"
+APP_VERSION = "3.6.4"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -41644,6 +41644,12 @@ class App(_Base):
         return False
 
     def _on_drop(self, event):
+        try:
+            if self._drop_target_at(event) == "voice_audio":
+                return self._voice_audio_drop(event)
+        except Exception as e:
+            self.note(f"Drop error: {e}", BAD)
+            return event.action
         if self.active_tab == 4 and self.tab4 is not None:
             try:
                 return self.tab4.on_drop(event)
@@ -42235,6 +42241,23 @@ class App(_Base):
                 pass
         self.voice_szamzar.trace_add("write", _sz_lbl)
         _sz_lbl()
+        # ── Audio upload (click ba drag & drop) — audio dile Speechify skip, direct SRT theke shuru ──
+        self.voice_aud_zone = tk.Frame(bn_row, bg=PANEL2, highlightthickness=1,
+                                       highlightbackground=MUTED, highlightcolor=ACCENT, cursor="hand2")
+        self.voice_aud_zone.pack(side="left", padx=(24, 0))
+        self.voice_aud_zone._drop = "voice_audio"
+        self.voice_aud_lbl = tk.Label(self.voice_aud_zone, text="\U0001f3b5  Audio upload / drop here",
+                                      fg=MUTED, bg=PANEL2, font=(FONT, 9), padx=10, pady=3, cursor="hand2")
+        self.voice_aud_lbl.pack(side="left")
+        self.voice_aud_x = tk.Label(self.voice_aud_zone, text="\u2715", fg=MUTED, bg=PANEL2,
+                                    font=(FONT, 10, "bold"), padx=8, pady=2, cursor="hand2")
+        for _w in (self.voice_aud_zone, self.voice_aud_lbl):
+            _w.bind("<Button-1>", lambda e: self.voice_audio_pick())
+        self.voice_aud_x.bind("<Button-1>", lambda e: self.voice_audio_remove())
+        self.voice_aud_x.bind("<Enter>", lambda e: self.voice_aud_x.configure(fg=BAD))
+        self.voice_aud_x.bind("<Leave>", lambda e: self.voice_aud_x.configure(fg=MUTED))
+        if DND_OK:
+            self._dnd_register_tree(self.voice_aud_zone)
         boxes = tk.Frame(ec, bg=PANEL)
         boxes.pack(fill="both", expand=True, padx=12, pady=(0, 12))
         boxes.columnconfigure(0, weight=1, uniform="vbox")
@@ -42243,7 +42266,8 @@ class App(_Base):
         lh1 = tk.Frame(boxes, bg=PANEL)
         lh1.grid(row=0, column=0, sticky="w", pady=(0, 4))
         mklabel(lh1, "Raw script", 10, FG, True, bg=PANEL).pack(side="left")
-        mklabel(lh1, "Speechify e voice hishebe jabe", 9, MUTED, bg=PANEL).pack(side="left", padx=8)
+        self.voice_raw_hint = mklabel(lh1, "Speechify e voice hishebe jabe", 9, MUTED, bg=PANEL)
+        self.voice_raw_hint.pack(side="left", padx=8)
         lh2 = tk.Frame(boxes, bg=PANEL)
         lh2.grid(row=0, column=1, sticky="w", padx=(8, 0), pady=(0, 4))
         mklabel(lh2, "Line break script", 10, FG, True, bg=PANEL).pack(side="left")
@@ -42814,6 +42838,10 @@ class App(_Base):
         dst = os.path.join(VOICE_SCRIPTS, fn)
         ldst = os.path.join(VOICE_LB, fn)
         if cur and cur != fn:
+            try:
+                self._voice_audio_rename(os.path.splitext(cur)[0], name)
+            except Exception:
+                pass
             for base in (VOICE_SCRIPTS, VOICE_LB):
                 src_ = os.path.join(base, cur)
                 dst_ = os.path.join(base, fn)
@@ -42852,6 +42880,9 @@ class App(_Base):
             changed = True
         if old and old != name and old in d["srt_sp"]:
             del d["srt_sp"][old]
+            changed = True
+        if old and old != name and old in d["audio_up"]:
+            d["audio_up"][name] = d["audio_up"].pop(old)
             changed = True
         want_sp = bool(self.voice_szamzar.get() == "0")            # switch OFF = Speechify SRT
         if want_sp and not d["srt_sp"].get(name):
@@ -42921,6 +42952,213 @@ class App(_Base):
             self.voice_vcombo.configure(values=d["names"])
             self.voice_svoice.set("")
 
+    # ───────── Audio upload (Script editor) ─────────
+    def _voice_audio_name(self):
+        return re.sub(r'[\\/:*?"<>|]', "_", self.voice_sname.get().strip())
+
+    def _voice_up_audio(self, name):
+        """Ei script e upload kora audio er path (na thakle None)."""
+        if not name or not _voice_voices_load()["audio_up"].get(name):
+            return None
+        out = os.path.join(VOICE_OUTPUT, name)
+        try:
+            for f in sorted(os.listdir(out)):
+                fp = os.path.join(out, f)
+                if (os.path.splitext(f)[1].lower() in AUDIO_EXTS and not f.startswith(".regen")
+                        and os.path.isfile(fp)):
+                    return fp
+        except OSError:
+            pass
+        return None
+
+    def _voice_audio_refresh(self):
+        try:
+            name = self._voice_audio_name()
+            p = self._voice_up_audio(name)
+            if p:
+                fn = os.path.basename(p)
+                self.voice_aud_lbl.configure(text="\U0001f3b5  " + (fn if len(fn) <= 30 else fn[:27] + "..."), fg=OK)
+                self.voice_aud_zone.configure(highlightbackground=ACCENT)
+                self.voice_aud_x.pack(side="left")
+                self.voice_raw_hint.configure(text="Audio ache \u2014 Speechify skip, SRT theke shuru hobe")
+            else:
+                self.voice_aud_lbl.configure(text="\U0001f3b5  Audio upload / drop here", fg=MUTED)
+                self.voice_aud_zone.configure(highlightbackground=MUTED)
+                self.voice_aud_x.pack_forget()
+                self.voice_raw_hint.configure(text="Speechify e voice hishebe jabe")
+        except tk.TclError:
+            pass
+
+    def _voice_audio_rename(self, old, new):
+        """Script er naam bodlale upload kora audio-r Output folder-o notun naam e niye jay."""
+        if not _voice_voices_load()["audio_up"].get(old) or old == new:
+            return
+        a, b = os.path.join(VOICE_OUTPUT, old), os.path.join(VOICE_OUTPUT, new)
+        if not os.path.isdir(a) or os.path.exists(b):
+            return
+        os.replace(a, b)
+        for f in os.listdir(b):
+            stem, ext = os.path.splitext(f)
+            if stem == old and (ext.lower() in AUDIO_EXTS or ext.lower() == ".srt"):
+                os.replace(os.path.join(b, f), os.path.join(b, new + ext))
+            elif f == f"{VOICE_CORR_PREFIX}{old}.srt":
+                os.replace(os.path.join(b, f), os.path.join(b, f"{VOICE_CORR_PREFIX}{new}.srt"))
+        d = _voice_voices_load()
+        d["audio_up"][new] = d["audio_up"].pop(old, True)
+        _voice_voices_save(d)
+
+    def voice_audio_pick(self):
+        if self._voice_alive():
+            messagebox.showinfo("Busy", "Voice+SRT cholche \u2014 shesh hole audio dao.")
+            return
+        ft = [("Audio", " ".join("*" + e for e in sorted(AUDIO_EXTS))), ("All files", "*.*")]
+        p = filedialog.askopenfilename(title="Audio file select koro", filetypes=ft)
+        if p:
+            self.voice_audio_attach(p)
+
+    def _voice_audio_drop(self, event):
+        try:
+            paths = [x for x in self.tk.splitlist(event.data) if os.path.isfile(x)]
+        except Exception:
+            paths = []
+        aud = [x for x in paths if os.path.splitext(x)[1].lower() in AUDIO_EXTS]
+        if not aud:
+            self.note("Audio file drop koro (mp3, wav, m4a, aac, ogg, flac).", WARN)
+        elif self._voice_alive():
+            self.note("Voice+SRT cholche \u2014 shesh hole audio dao.", WARN)
+        else:
+            self.voice_audio_attach(aud[0])
+        return event.action
+
+    def voice_audio_attach(self, src):
+        if self._voice_alive():
+            messagebox.showinfo("Busy", "Voice+SRT cholche \u2014 shesh hole audio dao.")
+            return
+        ext = os.path.splitext(src)[1].lower()
+        if ext not in AUDIO_EXTS:
+            messagebox.showwarning("Audio", "Shudhu audio file (mp3, wav, m4a, aac, ogg, flac).")
+            return
+        _voice_ensure_dirs()
+        name = self._voice_audio_name()
+        if name:
+            self._voice_autosave_script()          # naam bodlano thakle age rename/save shesh kore nao
+        else:
+            n = 1
+            while any(os.path.exists(os.path.join(b, f"script_{n}.txt")) for b in (VOICE_SCRIPTS, VOICE_DONE, VOICE_LB)):
+                n += 1
+            name = f"script_{n}"
+            self._voice_loading = True
+            self.voice_sname.set(name)
+            self._voice_loading = False
+        fn = f"{name}.txt"
+        sp = os.path.join(VOICE_SCRIPTS, fn)
+        if not os.path.exists(sp):                 # queue te thakar jonno .txt lagbe (raw script faka hole-o cholbe)
+            atomic_write(sp, self.voice_stext.get("1.0", "end").strip())
+        self._voice_cur_script = fn
+        out = os.path.join(VOICE_OUTPUT, name)
+        os.makedirs(out, exist_ok=True)
+        old = [f for f in os.listdir(out) if os.path.isfile(os.path.join(out, f))
+               and (os.path.splitext(f)[1].lower() in AUDIO_EXTS or f.lower().endswith(".srt"))]
+        if old and not messagebox.askyesno(
+                "Audio", f"'{name}' e age theke audio/SRT ache.\nNotun audio dile purano audio, SRT ar "
+                         "Corrected SRT muche jabe. Choluk?"):
+            return
+        dst = os.path.join(out, name + ".mp3")
+        self.voice_aud_lbl.configure(text="\u23f3  Audio copy hochhe...", fg=ACCENT)
+
+        def work():
+            final, warn, err = dst, None, None
+            tmp = os.path.join(out, ".conv_tmp.mp3")
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+                if ext == ".mp3":
+                    shutil.copyfile(src, tmp)           # already mp3 — jemon ache temon
+                else:
+                    # sob format -> mp3. -q:a 0 = LAME best VBR (~245kbps): speech e quality loss nei,
+                    # kintu WAV er theke onek choto. Sample rate / channel original-i thake.
+                    add_ffmpeg_path()
+                    r = subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", src,
+                                        "-vn", "-map_metadata", "-1", "-codec:a", "libmp3lame", "-q:a", "0", tmp],
+                                       creationflags=NOWIN, capture_output=True, timeout=3600)
+                    if r.returncode != 0 or not os.path.exists(tmp) or os.path.getsize(tmp) < 1000:
+                        msg = (r.stderr or b"").decode("utf-8", "ignore").strip().splitlines()
+                        raise RuntimeError("mp3 e convert hoyni (ffmpeg install ache to?)"
+                                           + (f": {msg[-1][:150]}" if msg else ""))
+                for f in old:                           # convert shesh — ebar purano audio/SRT soriye notun ta boshao
+                    try:
+                        os.remove(os.path.join(out, f))
+                    except OSError:
+                        pass
+                os.replace(tmp, dst)
+                d = _voice_voices_load()
+                d["audio_up"][name] = True
+                _voice_voices_save(d)
+            except Exception as e:
+                err = str(e)
+                try:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
+                except OSError:
+                    pass
+
+            def done():
+                self._voice_audio_refresh()
+                if err:
+                    messagebox.showerror("Audio", f"Audio boshano jayni: {err}")
+                else:
+                    self.voice_log_line(f"Audio boshano holo: {name}  ({os.path.basename(final)})"
+                                        + (f"  \u2014 {warn}" if warn else "") + "  \u2192 START dile SRT theke shuru hobe")
+                    self.voice_refresh_scripts()
+                    try:
+                        self.voice_refresh_results()
+                    except Exception:
+                        pass
+            self.after(0, done)
+        threading.Thread(target=work, daemon=True).start()
+
+    def voice_audio_remove(self):
+        if self._voice_alive():
+            messagebox.showinfo("Busy", "Voice+SRT cholche \u2014 shesh hole muchho.")
+            return
+        name = self._voice_audio_name()
+        p = self._voice_up_audio(name)
+        if not p:
+            return
+        if not messagebox.askyesno("Audio", f"'{os.path.basename(p)}' muchben?\n\n"
+                                            "Ei audio theke toiri SRT ar Corrected SRT-o muche jabe."):
+            return
+        out = os.path.dirname(p)
+        for f in os.listdir(out):
+            fp = os.path.join(out, f)
+            if os.path.isfile(fp) and (os.path.splitext(f)[1].lower() in AUDIO_EXTS or f.lower().endswith(".srt")):
+                try:
+                    os.remove(fp)
+                except OSError:
+                    pass
+        try:
+            if not os.listdir(out):
+                os.rmdir(out)
+        except OSError:
+            pass
+        d = _voice_voices_load()
+        d["audio_up"].pop(name, None)
+        _voice_voices_save(d)
+        sp = os.path.join(VOICE_SCRIPTS, f"{name}.txt")      # raw script faka thakle faka .txt queue theke soriye dao
+        if not self.voice_stext.get("1.0", "end").strip() and os.path.isfile(sp):
+            try:
+                if os.path.getsize(sp) == 0:
+                    os.remove(sp)
+            except OSError:
+                pass
+        self._voice_audio_refresh()
+        self.voice_refresh_scripts()
+        try:
+            self.voice_refresh_results()
+        except Exception:
+            pass
+        self.voice_log_line(f"Audio muchha holo: {name}")
+
     def voice_new_script(self):
         self._voice_cur_script = None
         self._voice_loading = True
@@ -42933,6 +43171,7 @@ class App(_Base):
             w.delete("1.0", "end")
             w.edit_modified(False)
         self.voice_refresh_scripts()
+        self._voice_audio_refresh()
 
     def voice_save_script(self):
         name = re.sub(r'[\\/:*?"<>|]', "_", self.voice_sname.get().strip())
@@ -42966,6 +43205,7 @@ class App(_Base):
                 w.insert("1.0", read_text(p))
             w.edit_modified(False)
         self.voice_refresh_scripts()
+        self._voice_audio_refresh()
 
     def voice_del_script(self):
         if self._voice_cur_script and messagebox.askyesno("Delete", "Ei script queue theke muchben?"):
@@ -42980,6 +43220,7 @@ class App(_Base):
                 _a = _d["map"].pop(_k, None) is not None
                 _b = _d["bangla"].pop(_k, None) is not None
                 _b = (_d["srt_sp"].pop(_k, None) is not None) or _b
+                _b = (_d["audio_up"].pop(_k, None) is not None) or _b
                 if _a or _b:
                     _voice_voices_save(_d)
             except Exception:
@@ -44176,7 +44417,9 @@ def _voice_voices_load():
     if not isinstance(d, dict):
         d = {}
     m, n, b, sp = d.get("map"), d.get("names"), d.get("bangla"), d.get("srt_sp")
-    return {"map": m if isinstance(m, dict) else {},
+    au = d.get("audio_up")
+    return {"audio_up": au if isinstance(au, dict) else {},
+            "map": m if isinstance(m, dict) else {},
             "names": [x for x in n if isinstance(x, str) and x.strip()] if isinstance(n, list) else [],
             "bangla": b if isinstance(b, dict) else {},
             "srt_sp": sp if isinstance(sp, dict) else {}}
@@ -47230,6 +47473,12 @@ class VoiceRunner:
             if os.path.splitext(f)[1].lower() in AUDIO_EXTS and f != ".regen_tmp.mp3":
                 os.remove(os.path.join(out, f))
         os.replace(tmp, os.path.join(out, f"{name}.mp3"))
+        try:
+            _vd = _voice_voices_load()
+            if _vd["audio_up"].pop(name, None):
+                _voice_voices_save(_vd)
+        except Exception:
+            pass
         self.log(f"MP3 notun kore toiri: {name}.mp3  -> ebar SRT + Corrected SRT")
         self.regen_srt(name, out)
 
@@ -47301,6 +47550,10 @@ class VoiceRunner:
         self._bangla = script_is_bangla(name)
         self._srt_zamzar = script_srt_zamzar(name)
         try:
+            _have = self._find_audio(out)
+            if _have and os.path.getsize(_have) > 1000:
+                mp3 = _have
+                self.log("  Audio age thekei ache (upload kora / generated) — Speechify skip, SRT theke shuru")
             if not (os.path.exists(mp3) and os.path.getsize(mp3) > 1000):
                 self._bangla = script_is_bangla(name)
                 self._srt_zamzar = script_srt_zamzar(name)
