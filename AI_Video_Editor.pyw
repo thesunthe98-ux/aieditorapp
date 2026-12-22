@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.6.4"
+APP_VERSION = "3.6.5"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -2082,7 +2082,14 @@ class Toggle(tk.Canvas):
         except Exception:
             return False
 
+    def set_enabled(self, on):
+        self.disabled = not on
+        self.configure(cursor="hand2" if on else "arrow")
+        self._draw()
+
     def flip(self):
+        if getattr(self, "disabled", False):
+            return
         if isinstance(self.var, tk.IntVar):
             self.var.set(0 if self._is_on() else int(self.on))
         else:
@@ -2102,9 +2109,10 @@ class Toggle(tk.Canvas):
     def _draw(self):
         self.delete("all")
         p = self._pos
-        self.create_line(12, 12, 30, 12, width=20, capstyle="round", fill=_mix(PANEL2, ACCENT, p))
+        self.create_line(12, 12, 30, 12, width=20, capstyle="round", fill=PANEL2 if getattr(self, "disabled", False) else _mix(PANEL2, ACCENT, p))
         x = 12 + 18 * p
-        self.create_oval(x - 8, 4, x + 8, 20, fill="#ffffff", outline="")
+        self.create_oval(x - 8, 4, x + 8, 20, fill=MUTED if getattr(self, "disabled", False) else "#ffffff",
+                         outline="")
 
     def _retheme(self):
         self._pos = 1.0 if self._is_on() else 0.0
@@ -42227,9 +42235,28 @@ class App(_Base):
         self.voice_sbangla = tk.StringVar(value="0")
         bn_row = tk.Frame(ec, bg=PANEL)                 # alada row — screen soto hole-o Bangla button dekha jabe
         bn_row.pack(fill="x", padx=14, pady=(0, 8), after=name_row)
-        mktoggle(bn_row, "Bangla", self.voice_sbangla, bg=PANEL).pack(side="left")
+        bn_box = mktoggle(bn_row, "Bangla", self.voice_sbangla, bg=PANEL)
+        bn_box.pack(side="left")
         self.voice_szamzar = tk.StringVar(value="1")        # ON (default) = SRT Zamzar theke, OFF = Speechify Captions theke
         mktoggle(bn_row, "SRT", self.voice_szamzar, bg=PANEL).pack(side="left", padx=(28, 0))
+        mklabel(bn_row, "Model", 10, MUTED, bg=PANEL).pack(side="left", padx=(28, 0))
+        self.voice_engine = tk.StringVar(value=self._voice_cfg.get("tts_engine", "speechify"))
+        eng = ttk.Combobox(bn_row, textvariable=self.voice_engine, values=["speechify", "aistudio"],
+                           state="readonly", width=12)
+        eng.pack(side="left", padx=10)
+
+        def _bangla_lock():
+            on = self.voice_engine.get() != "aistudio"      # Bangla style shudhu Speechify er jonno
+            tg, lb = bn_box.winfo_children()
+            tg.set_enabled(on)
+            lb.configure(fg=FG if on else MUTED, cursor="hand2" if on else "arrow")
+
+        def _engine_pick(_e=None):
+            self._voice_cfg["tts_engine"] = self.voice_engine.get()
+            _voice_save_cfg(self._voice_cfg)
+            _bangla_lock()
+        eng.bind("<<ComboboxSelected>>", _engine_pick)
+        _bangla_lock()
         self.voice_szamzar_lbl = mklabel(bn_row, "", 9, MUTED, bg=PANEL)
         self.voice_szamzar_lbl.pack(side="left", padx=(10, 0))
 
@@ -46324,9 +46351,156 @@ class VoiceRunner:
                 self.close_page(page)
         raise RuntimeError("Speechify e sob chesta fail")
 
+    # ───────── Google AI Studio TTS ─────────
+    def _ai_wait(self, page, loc, secs, what):
+        end = time.time() + secs
+        while time.time() < end:
+            try:
+                if loc.first.is_visible():
+                    return loc.first
+            except Exception:
+                pass
+            self.sleep(500, page)
+        raise RuntimeError("AI Studio: " + what + " paoa jayni")
+
+    def _ai_open(self):
+        """Speech page khule 'Create new dialog' porjonto jay. Login na thakle Gemini-r login flow chole."""
+        self._g_restore_cookies()
+        for attempt in (1, 2):
+            page = self.new_page()
+            page.goto("https://aistudio.google.com/generate-speech?model=gemini-3.8-flash-tts",
+                      wait_until="domcontentloaded", timeout=90000)
+            new_btn = page.get_by_text("Create new dialog", exact=True)
+            editor = page.locator("textarea:visible, [contenteditable='true']:visible")
+            end = time.time() + 60
+            while time.time() < end and "accounts.google.com" not in page.url:
+                if new_btn.count() and new_btn.first.is_visible():
+                    new_btn.first.click()
+                    self._ai_wait(page, editor, 30, "script box")
+                    return page
+                if editor.count():
+                    return page
+                self.sleep(700, page)
+            if "accounts.google.com" not in page.url:
+                self.debug(page, "aistudio_open")
+                raise RuntimeError("AI Studio page load holo na")
+            self.close_page(page)
+            if attempt == 1:
+                self.gemini_wait_login()        # Google login (Gemini ar AI Studio eki account)
+        raise RuntimeError("AI Studio te Google login holo na")
+
+    def _ai_select_voice(self, page, voice):
+        chip = page.get_by_text(re.compile(r"Speaker 1\s*-"))
+        self._ai_wait(page, chip, 30, "Speaker 1 button").click()
+        box = page.get_by_placeholder(re.compile(r"Search.*voices", re.I))
+        # placeholder wala element ta asol <input> na-o hote pare — tai click kore keyboard diye type kori
+        el = self._ai_wait(page, box, 30, "voice search box")
+        self.sleep(1500, page)                  # panel puro load hote dao
+        typed = ""
+        for attempt in range(1, 6):
+            el.click()
+            self.sleep(500, page)
+            page.keyboard.press("Control+A")
+            page.keyboard.press("Backspace")
+            page.keyboard.type(voice, delay=120)
+            self.sleep(1000, page)              # page re-render e lekha muche gele dhora porbe
+            typed = page.evaluate("""() => { let e = document.activeElement;
+                while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement;
+                return e ? (e.value ?? e.textContent ?? '') : ''; }""")
+            if typed.strip().lower() == voice.lower():
+                break
+            self.log(f"  voice search e puro naam porlo na ('{typed[:40]}') — abar likhchi ({attempt}/5)")
+        else:
+            raise RuntimeError(f"AI Studio: search box e '{voice}' puro lekha gelo na")
+        self.sleep(1500, page)
+        hit = page.get_by_text(re.compile(r"^\s*" + re.escape(voice) + r"\s*$", re.I))
+        self._ai_wait(page, hit, 20, f"voice '{voice}'")
+        hit.last.click()                        # prothom ta 'Current voice' card hote pare
+        self.sleep(800, page)
+        close = page.get_by_role("button", name=re.compile(r"close panel", re.I))
+        if close.count():
+            close.first.click()
+        else:
+            page.keyboard.press("Escape")
+        ok = page.get_by_text(re.compile(r"Speaker 1\s*-\s*" + re.escape(voice), re.I))
+        self._ai_wait(page, ok, 15, f"'{voice}' select hoyeche emon confirmation")
+
+    def _ai_download(self, page, btn, wav):
+        try:
+            with page.expect_download(timeout=120000) as dl:
+                btn.click()
+            dl.value.save_as(wav)
+        except VoiceStopped:
+            raise
+        except Exception:
+            data = page.evaluate("""async () => {
+                const a = document.querySelector('audio'); if (!a || !a.src) return null;
+                const b = await (await fetch(a.src)).blob();
+                return await new Promise(r => { const f = new FileReader();
+                    f.onload = () => r(f.result.split(',')[1]); f.readAsDataURL(b); }); }""")
+            if not data:
+                raise
+            with open(wav, "wb") as f:
+                f.write(base64.b64decode(data))
+
+    def do_aistudio(self, text, mp3, voice=None):
+        voice = (voice or "").strip()
+        if not voice or voice == "Albert (M)":  # Speechify default AI Studio te nai
+            voice = "Achird"
+        page = self._ai_open()
+        wav = mp3 + ".aistudio.wav"
+        tmp = mp3 + ".tmp.mp3"
+        try:
+            self.log(f"  AI Studio: voice '{voice}'")
+            self._ai_select_voice(page, voice)
+            editor = page.locator("textarea:visible, [contenteditable='true']:visible")
+            box = self._ai_wait(page, editor, 30, "script box")
+            box.click()
+            page.keyboard.press("Control+A")
+            page.keyboard.insert_text(text)
+            self.sleep(1500, page)
+            run = page.get_by_role("button", name=re.compile(r"^\s*Run"))
+            self._ai_wait(page, run, 30, "Run button").click()
+            self.log("  AI Studio: voice generate hocche...")
+            stop = page.get_by_role("button", name=re.compile(r"\bStop\b"))
+            btn = page.get_by_role("button", name=re.compile(r"download", re.I))
+            end = time.time() + int(self.cfg.get("aistudio_timeout_sec", 1800))
+            self.sleep(5000, page)
+            while time.time() < end:
+                if not stop.count() and btn.count() and btn.last.is_visible() and btn.last.is_enabled():
+                    break
+                err = page.get_by_text(re.compile(r"rate limit|quota|internal error|failed to generate", re.I))
+                if err.count() and err.first.is_visible():
+                    raise RuntimeError("AI Studio error: " + err.first.inner_text()[:150])
+                self.sleep(2000, page)
+            else:
+                raise RuntimeError("AI Studio: generate shesh holo na (timeout)")
+            self._ai_download(page, btn.last, wav)
+            add_ffmpeg_path()
+            r = subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", wav,
+                                "-codec:a", "libmp3lame", "-b:a", "128k", tmp],
+                               capture_output=True, text=True, errors="replace",
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if r.returncode != 0 or not os.path.isfile(tmp):
+                raise RuntimeError("WAV -> MP3 convert fail: " + r.stderr[-200:])
+            os.replace(tmp, mp3)
+            self.log(f"  MP3 saved: {mp3}")
+        except VoiceStopped:
+            raise
+        except Exception:
+            self.debug(page, "aistudio")
+            raise
+        finally:
+            for f in (wav, tmp):
+                if os.path.exists(f):
+                    os.remove(f)
+            self.close_page(page)
+
     def do_speechify(self, text, mp3, voice=None):
         if self.cfg.get("vpn_disconnect_after", True):
             self.vpn_disconnect()
+        if self.cfg.get("tts_engine") == "aistudio":
+            return self.do_aistudio(text, mp3, voice)
         base = os.path.splitext(os.path.basename(mp3))[0].lstrip(".")
         parts_dir = os.path.join(os.path.dirname(mp3), ".parts_" + base)
         plan_p = os.path.join(parts_dir, "plan.json")
