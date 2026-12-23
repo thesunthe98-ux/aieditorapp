@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.6.6"
+APP_VERSION = "3.6.7"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -37583,9 +37583,47 @@ class App(_Base):
         self.after(500, self.check_requirements)
         self.after(1200, self.refresh_usage)
         self.after(20000, self._periodic)
+        self._awake_until, self._awake_on = 0.0, False
+        self.after(3000, self._keep_awake_tick)
         self._start_monitor()
         self.protocol("WM_DELETE_WINDOW", self._quit)
         self._fade_in()
+
+    # ───────── kaj cholar somoy PC ke sleep/hibernate e jete na deya ─────────
+    def _work_running(self):
+        """Kono Tab e boro kaj cholche kina."""
+        t2, t3, t4 = (getattr(self, n, None) for n in ("tab2", "tab3", "tab4"))
+        checks = (
+            lambda: self.proc or self.busy or self._merging,                      # Tab 1 render / setup / merge
+            lambda: self._voice_alive(),                                          # Voice + SRT
+            lambda: t2._exp_busy or t2._fix_busy or t2._t2_runner is not None,    # Tab 2
+            lambda: t3.is_running() or t3._chk_busy,                              # Tab 3
+            lambda: t4.is_running(),                                              # Tab 4
+        )
+        for check in checks:
+            try:
+                if check():
+                    return True
+            except Exception:
+                pass
+        return False
+
+    def _keep_awake_tick(self):
+        """Kaj cholle Windows ke bole PC jagiye rakhte (screen off hote pare).
+        Kaj shesh howar 3 min por abar Windows er nijer timeout cholbe."""
+        try:
+            if self._work_running():
+                self._awake_until = time.monotonic() + 180
+            on = time.monotonic() < self._awake_until
+            if on != self._awake_on and sys.platform.startswith("win"):
+                import ctypes
+                # ES_CONTINUOUS (0x80000000) | ES_SYSTEM_REQUIRED (0x00000001)
+                if ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000):
+                    self._awake_on = on
+                    self.note("Kaj cholche — PC sleep e jabe na" if on else "PC sleep setting abar ager moto")
+        except Exception:
+            pass
+        self.after(10000, self._keep_awake_tick)
 
     # ───────── error log / status notes ─────────
 
