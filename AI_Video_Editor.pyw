@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.6.5"
+APP_VERSION = "3.6.6"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -35183,6 +35183,7 @@ _SSL_WARN = "⚠ SSL certificate verify hoy ni — PC er tarikh/somoy (Settings 
 
 
 class RemoteBridge:
+    popup_q = queue.Queue()                    # phone theke popup er uttor
     DEFAULTS = {"enabled": False, "url": "", "key": "", "tabs": {"1": True, "2": True, "3": True, "4": True},
                 "shot_quality": "Medium", "shot_width": 1280}
 
@@ -35422,6 +35423,8 @@ class RemoteBridge:
             return
         if isinstance(d, dict) and d.get("t") == "cmd":
             self._in.put(("cmd", d))
+        elif isinstance(d, dict) and d.get("t") == "popup_answer":
+            self.popup_q.put(d)
         elif isinstance(d, dict) and d.get("t") == "ui":                # REMOTE v3
             self._in.put(("ui", d))
         elif isinstance(d, dict) and d.get("t") == "viewers":          # REMOTE v2 P2C
@@ -37161,6 +37164,79 @@ class RemoteUIMirror:
             self.last.update(diff)
             rc._send({"t": "ui_vals", "tab": tab, "section": sec, "vals": diff})
 # ===== REMOTE v3 UI END =====
+
+
+# ───────── PC popup -> phone (phone theke-o uttor deoa jay) ─────────
+def _install_phone_popups():
+    specs = {
+        "showinfo": ([("OK", "ok")], "ok"), "showwarning": ([("OK", "ok")], "ok"), "showerror": ([("OK", "ok")], "ok"),
+        "askyesno": ([("Yes", True), ("No", False)], False),
+        "askokcancel": ([("OK", True), ("Cancel", False)], False),
+        "askretrycancel": ([("Retry", True), ("Cancel", False)], False),
+        "askyesnocancel": ([("Yes", True), ("No", False), ("Cancel", None)], None),
+    }
+
+    def make(name, orig, buttons, on_close):
+        def popup(title=None, message=None, **kw):
+            root = tk._default_root
+            rc = getattr(root, "rc", None)
+            if (rc is None or threading.current_thread() is not threading.main_thread()
+                    or not rc.cfg.get("enabled") or rc.status != "Connected"):
+                return orig(title, message, **kw)
+            pid = "%x" % random.getrandbits(48)
+            result = [on_close]
+            old_grab = root.grab_current()
+            parent = kw.get("parent") or root
+            win = tk.Toplevel(parent)
+            win.title(str(title or ""))
+            win.configure(bg=BG)
+            win.resizable(False, False)
+            tk.Label(win, text=str(message or ""), bg=BG, fg=FG, justify="left",
+                     wraplength=420, padx=22, pady=18).pack()
+            row = tk.Frame(win, bg=BG)
+            row.pack(pady=(0, 14))
+
+            def done(v):
+                result[0] = v
+                win.destroy()
+
+            for label, v in buttons:
+                ttk.Button(row, text=label, command=lambda v=v: done(v)).pack(side="left", padx=6)
+            win.protocol("WM_DELETE_WINDOW", lambda: done(on_close))
+
+            def poll():
+                if not win.winfo_exists():
+                    return
+                try:
+                    while True:
+                        d = rc.popup_q.get_nowait()
+                        if d.get("id") == pid:
+                            return done(d.get("v"))
+                except queue.Empty:
+                    pass
+                win.after(200, poll)
+
+            rc._send({"t": "popup", "open": True, "id": pid, "title": str(title or ""), "msg": str(message or ""),
+                      "buttons": [{"label": l, "v": v} for l, v in buttons]})
+            try:
+                win.lift()
+                win.attributes("-topmost", True)
+                win.grab_set()
+            except tk.TclError:
+                pass
+            win.after(200, poll)
+            root.wait_window(win)
+            rc._send({"t": "popup", "open": False, "id": pid})
+            if old_grab is not None and old_grab.winfo_exists():
+                old_grab.grab_set()
+            return result[0]
+        return popup
+
+    for name, (buttons, on_close) in specs.items():
+        setattr(messagebox, name, make(name, getattr(messagebox, name), buttons, on_close))
+
+
+_install_phone_popups()
 
 
 class Tab5Remote(tk.Frame):
