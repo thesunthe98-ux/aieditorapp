@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.7.0"
+APP_VERSION = "3.7.1"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -42521,7 +42521,11 @@ class App(_Base):
               "shesh hoyar koto minute por PC bondho hobe • countdown window e Cancel chapte parben (minimum 15 second)")
         b = mkcard(sc, "Chrome")
         fspan(b, 0, mkbtn(b, "Chrome Profile Setup", self.voice_setup_profile, "ghost"))
-        fnote(b, 1, "Click korle 5 ta main profile ek ek kore khulbe (clone na). Prottek Chrome e VPN (VeePN) page "
+        pf = tk.Frame(b, bg=PANEL)
+        for n in range(1, 6):
+            mkbtn(pf, f"P{n}", lambda n=n: self.voice_open_profile(n), "ghost", padx=14).pack(side="left", padx=(0, 6))
+        fspan(b, 1, pf)
+        fnote(b, 2, "Click korle 5 ta main profile ek ek kore khulbe (clone na). Prottek Chrome e VPN (VeePN) page "
                     "ar ekta tab e Gemini auto khulbe — VeePN install/load + Google login kore Chrome bondho korun, "
                     "tarpor porer Chrome khulbe. Ekbar-i lagbe.")
         mkbtn(sc, "Save settings", self.voice_save_settings, "primary", padx=22).pack(anchor="w", pady=(0, 14))
@@ -43825,6 +43829,23 @@ class App(_Base):
                 pass
         self.note("Chrome hidden — onno kaj korte paren" if self._voice_chrome_hidden
                   else "Chrome visible — automation dekhte parben")
+
+    def voice_open_profile(self, i):
+        """Shudhu ekta nirdishto Chrome profile khule check korar jonno."""
+        opened = self.__dict__.setdefault("_voice_open_profs", {})
+        if opened.get(i) and opened[i].is_alive():
+            messagebox.showinfo("Khola ache", f"Profile {i} age thekei khola.")
+            return
+        if self._voice_main_running or self._voice_regens or (
+                self._voice_kind == "setup" and self._voice_thread and self._voice_thread.is_alive()):
+            messagebox.showwarning("Busy", "Voice+SRT, Regenerate ba Setup cholche — age shesh/STOP korun.")
+            return
+        ok, err = _ensure_playwright()
+        if not ok:
+            messagebox.showerror("Playwright", f"Install fail:\n{err}")
+            return
+        opened[i] = threading.Thread(target=lambda: voice_open_one_profile(i, self.voice_log_line), daemon=True)
+        opened[i].start()
 
     def voice_setup_profile(self):
         if self._voice_kind == "setup" and self._voice_thread and self._voice_thread.is_alive():
@@ -48361,6 +48382,52 @@ VEEPN_STORE_URL = "https://chromewebstore.google.com/detail/free-vpn-for-chrome-
 VEEPN_EXT_ID = "majdfhpaihoncoakbjgbdhglocklcgno"
 URBAN_EXT_ID = "eppiocemhmnlbhjplcgkofciiegomcon"
 URBAN_STORE_URL = "https://chromewebstore.google.com/detail/urban-vpn-proxy/eppiocemhmnlbhjplcgkofciiegomcon"
+
+
+def voice_open_one_profile(i, log):
+    """Profile i khule chrome://extensions dekhay. Window bondho korle shesh."""
+    _voice_ensure_dirs()
+    prof = VOICE_PROFILE if i == 1 else os.path.join(VOICE_CLONES, f"t{i}")
+    os.makedirs(prof, exist_ok=True)
+    if _voice_profile_in_use(prof):
+        log(f"Profile {i}: ei profile er Chrome age thekei khola — bondho kore abar chapun.")
+        return
+
+    def status():
+        a = "ache" if _voice_ext_id_from_profile(prof) else "NEI"
+        u = "ache" if _voice_ext_id_from_profile(prof, "urban") else "NEI"
+        log(f"Profile {i}: VeePN {a}, UrbanVPN {u}")
+
+    try:
+        from playwright.sync_api import sync_playwright
+        status()
+        with sync_playwright() as pw:
+            ctx = pw.chromium.launch_persistent_context(
+                prof, channel="chrome", headless=False, no_viewport=True,
+                ignore_default_args=["--disable-extensions", "--enable-automation"],
+                args=["--disable-blink-features=AutomationControlled", "--start-maximized"])
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            try:
+                page.goto("chrome://extensions", timeout=15000)
+            except Exception:
+                pass
+            log(f"Profile {i} khulechhe. Check/install kore Chrome window bondho korun.")
+            try:
+                while ctx.pages:
+                    ctx.pages[0].wait_for_timeout(1000)
+            except Exception:
+                pass
+            try:
+                ctx.close()
+            except Exception:
+                pass
+        voice_trim_profile(prof)
+        status()
+        if _voice_ext_id_from_profile(prof) or _voice_ext_id_from_profile(prof, "urban"):
+            with open(os.path.join(prof, ".veepn_ok"), "w") as fh:
+                fh.write("ok")
+    except Exception as e:
+        log(f"Profile {i}: Chrome khola gelo na: {str(e).splitlines()[0][:150]}")
 
 
 def voice_chrome_setup_all(n, cfg_ext_id, log, urban_ext_id=""):
