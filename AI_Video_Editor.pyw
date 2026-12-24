@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.6.7"
+APP_VERSION = "3.6.8"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -32093,7 +32093,10 @@ class Tab4Flow(tk.Frame):
             if sys.platform.startswith("win"):
                 flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
                 if act == "shutdown":
-                    subprocess.Popen(["shutdown", "/s", "/t", "5", "/c", "AI Video Editor: Flow kaj shesh"], creationflags=flags)
+                    cmd = ["shutdown", "/s", "/t", "5", "/c", "AI Video Editor: Flow kaj shesh"]
+                    # Start menu er moto hybrid shutdown; na parle (Fast startup off) normal shutdown
+                    if subprocess.run(cmd + ["/hybrid"], creationflags=flags).returncode != 0:
+                        subprocess.Popen(cmd, creationflags=flags)
                 else:
                     subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], creationflags=flags)
             elif sys.platform == "darwin":
@@ -44093,8 +44096,10 @@ class App(_Base):
             if sys.platform.startswith("win"):
                 flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
                 if act == "shutdown":
-                    subprocess.Popen(["shutdown", "/s", "/t", "5", "/c", "AI Video Editor: kaj shesh"],
-                                     creationflags=flags)
+                    cmd = ["shutdown", "/s", "/t", "5", "/c", "AI Video Editor: kaj shesh"]
+                    # Start menu er moto hybrid shutdown; na parle (Fast startup off) normal shutdown
+                    if subprocess.run(cmd + ["/hybrid"], creationflags=flags).returncode != 0:
+                        subprocess.Popen(cmd, creationflags=flags)
                 else:
                     subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],
                                      creationflags=flags)
