@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.6.8"
+APP_VERSION = "3.7.0"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -46508,16 +46508,36 @@ class VoiceRunner:
                 self.gemini_wait_login()        # Google login (Gemini ar AI Studio eki account)
         raise RuntimeError("AI Studio te Google login holo na")
 
+    def _ai_click(self, el):
+        """Normal click; atke gele (hidden/dhaka) force click, tarpor JS click."""
+        for how in (lambda: el.click(timeout=4000),
+                    lambda: el.click(force=True, timeout=3000),
+                    lambda: el.dispatch_event("click", timeout=3000)):
+            try:
+                how()
+                return True
+            except VoiceStopped:
+                raise
+            except Exception:
+                pass
+        return False
+
     def _ai_select_voice(self, page, voice):
         chip = page.get_by_text(re.compile(r"Speaker 1\s*-"))
-        self._ai_wait(page, chip, 30, "Speaker 1 button").click()
+        first = self._ai_wait(page, chip, 30, "Speaker 1 button")
+        ok = page.get_by_text(re.compile(r"Speaker 1\s*-\s*" + re.escape(voice) + r"(?!\w)", re.I))
+        if ok.count() and ok.first.is_visible():
+            return                              # age thekei ei voice select kora
+        if not self._ai_click(first):
+            raise RuntimeError("AI Studio: Speaker 1 button e click holo na")
         box = page.get_by_placeholder(re.compile(r"Search.*voices", re.I))
         # placeholder wala element ta asol <input> na-o hote pare — tai click kore keyboard diye type kori
         el = self._ai_wait(page, box, 30, "voice search box")
         self.sleep(1500, page)                  # panel puro load hote dao
         typed = ""
         for attempt in range(1, 6):
-            el.click()
+            if not self._ai_click(el):
+                raise RuntimeError("AI Studio: voice search box e click holo na")
             self.sleep(500, page)
             page.keyboard.press("Control+A")
             page.keyboard.press("Backspace")
@@ -46533,15 +46553,31 @@ class VoiceRunner:
             raise RuntimeError(f"AI Studio: search box e '{voice}' puro lekha gelo na")
         self.sleep(1500, page)
         hit = page.get_by_text(re.compile(r"^\s*" + re.escape(voice) + r"\s*$", re.I))
-        self._ai_wait(page, hit, 20, f"voice '{voice}'")
-        hit.last.click()                        # prothom ta 'Current voice' card hote pare
+        end = time.time() + 25
+        picked = False
+        while time.time() < end and not picked:
+            for k in range(hit.count() - 1, -1, -1):    # nicher match (search result) age
+                item = hit.nth(k)
+                try:
+                    if not item.is_visible():
+                        continue
+                except Exception:
+                    continue
+                if self._ai_click(item):
+                    self.sleep(1200, page)
+                    if ok.count():                      # Speaker 1 e naam boseche
+                        picked = True
+                        break
+            if not picked:
+                self.sleep(700, page)
+        if not picked:
+            self.log(f"  voice '{voice}' click korar por-o select holo kina bojha jachhe na")
         self.sleep(800, page)
         close = page.get_by_role("button", name=re.compile(r"close panel", re.I))
         if close.count():
             close.first.click()
         else:
             page.keyboard.press("Escape")
-        ok = page.get_by_text(re.compile(r"Speaker 1\s*-\s*" + re.escape(voice), re.I))
         self._ai_wait(page, ok, 15, f"'{voice}' select hoyeche emon confirmation")
 
     def _ai_download(self, page, btn, wav):
