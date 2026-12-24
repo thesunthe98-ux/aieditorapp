@@ -569,7 +569,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.7.1"
+APP_VERSION = "3.7.2"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -42440,17 +42440,27 @@ class App(_Base):
 
         # ═══ SETTINGS ═══
         pt = self._voice_pages["settings"]
-        sf = ScrollFrame(pt)
+        sf = ScrollFrame(pt, hscroll=True)          # khub chhoto display te pashe-o scroll kora jabe
         sf.pack(fill="both", expand=True)
         sc = sf.inner
         self.voice_vars = {}
+        hints = []
+
+        def _wrap_hints(e):                         # display onujayi hint er line bhanga
+            for lb in hints:
+                lb.configure(wraplength=max(160, e.width - 230))
+        sf.cv.bind("<Configure>", _wrap_hints, add="+")
 
         def field(body, r, label, key, width=16, hint=""):
             v = tk.StringVar(value=str(self._voice_cfg.get(key, "")))
             self.voice_vars[key] = v
-            frow(body, r, label, mkentry(body, v, width))
+            box = tk.Frame(body, bg=PANEL)          # hint pashe na, box er niche (chhoto display te ghor dhaka pore na)
+            mkentry(box, v, min(width, 14)).pack(fill="x" if width > 14 else "none", anchor="w")
             if hint:
-                mklabel(body, hint, 9, MUTED, bg=PANEL).grid(row=r, column=2, sticky="w", padx=12)
+                lb = mklabel(box, hint, 9, MUTED, bg=PANEL, wraplength=300, justify="left")
+                lb.pack(anchor="w")
+                hints.append(lb)
+            frow(body, r, label, box).grid_configure(sticky="we")
 
         b = mkcard(sc, "Voice")
         sm = tk.StringVar(value=str(self._voice_cfg.get("split_mode", "Split by Paragraphs")))
