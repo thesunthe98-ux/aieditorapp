@@ -587,7 +587,7 @@ w6Wn4A==
 
 
 # ───────── ACCESS CONTROL / UPDATE (the admin tool fills these 3 lines for you — don't edit) ─────────
-APP_VERSION = "3.7.3"
+APP_VERSION = "3.7.4"
 CONTROL_URL = "https://raw.githubusercontent.com/thesunthe98-ux/aieditorapp/main/control.json"
 PUBKEY_B64 = "K8g+PP95UpYNka1pUwF/6lLk/aBqugx7dtH5ZhC05Lc="
 
@@ -24755,9 +24755,11 @@ class AnimHub:
     def fix_text(self):
         return (self.fix_prompt or "").strip() or ANIM_FIX_DEFAULT
 
-    def with_test(self, text):
+    def with_test(self, text, ratio=None):
         """Animation prompt er niche Test prompt jure dey (khali thakle shudhu animation prompt)."""
         t = (getattr(self, "test_prompt", "") or "").strip()
+        if ratio in ("16:9", "9:16"):                  # Test prompt er ratio = box er select kora ratio
+            t = re.sub(r"(?<![\d:])(?:16:9|9:16)(?![\d:])", ratio, t)
         out = text.strip() + "\n\n" + t if t else text
         if re.search(r"\bduration\b", text, re.I):
             out = out.rstrip() + "\n\n" + ANIM_DUR_RULE
@@ -25349,7 +25351,7 @@ class AnimWorker:
                             self.log("Response shesh — ebar box er prompt pathano hocche")
                         fresh = False
                     job["_cards0"] = self._card_count()          # ei prompt pathanor age chat e koyta artifact card chhilo
-                    self._say(hub.with_test(job["text"]) + anim_ratio_rule(job.get("ratio")))
+                    self._say(hub.with_test(job["text"], job.get("ratio")) + anim_ratio_rule(job.get("ratio")))
                     self.log("Claude file toiri shesh koreche — download hocche")
                     self._wait(1500)
                     dest = self._grab(job)
